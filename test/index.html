@@ -237,6 +237,12 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .day-detail-row .time{flex:none;width:122px;color:var(--ink-soft);font-weight:600;font-size:13px;white-space:nowrap;}
 .day-detail-row .swatch{width:8px;flex:none;}
 .day-detail-row .what{flex:1;min-width:0;}
+/* On phones the time column is narrower and a range wraps onto two lines, so each gap's menu and
+   Just this week / Every week switch fit beside it. */
+@media (max-width:480px){
+  .day-detail-row .time{width:76px;white-space:normal;}
+  .day-detail-row .what .idea-select{max-width:100%;}
+}
 .day-detail-row .what small{display:block;color:var(--ink-soft);font-size:12px;}
 .day-detail-row.free .what{color:var(--ink-soft);}
 .day-detail-row.free .what > small{font-style:italic;}
@@ -300,10 +306,14 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .custom-tools{display:inline-flex;gap:12px;}
 .custom-tools button{font:inherit;font-size:13px;font-weight:700;padding:6px 0;cursor:pointer;background:none;border:none;color:var(--navy);text-decoration:underline;}
 .custom-tools button[data-custom-remove]{color:var(--danger);}
+/* 2px dashes: Safari drops the side dashes of a 1.5px dashed border on short buttons. */
 .done-btn{font:inherit;font-size:12.5px;font-weight:700;padding:4px 10px;cursor:pointer;
-  background:transparent;color:var(--ink);border:1.5px dashed var(--ink-soft);}
+  background:transparent;color:var(--ink);border:2px dashed var(--ink-soft);}
 .done-btn.is-done{background:var(--turf);color:#fff;border:1.5px solid var(--turf-2);}
-.day-detail-row.free .swatch{border:1.5px dashed var(--ink-soft);}
+/* A free gap's marker is drawn as a dashed line with a gradient, since Safari draws a dashed border
+   on a narrow box as stray dashes at the top and bottom only. */
+.day-detail-row.free .swatch{width:3px;margin:0 2px 0 3px;
+  background:repeating-linear-gradient(to bottom, var(--ink-soft) 0 5px, transparent 5px 9px);}
 /* One-off changes for this week: a skipped commitment stays visible, crossed out. */
 .day-detail-row.skipped .what b{text-decoration:line-through;color:var(--ink-soft);}
 .day-detail-row.skipped .swatch{opacity:.35;}
@@ -962,7 +972,7 @@ footer.foot{
       <h4>Next up (top of Schedule)</h4>
       <ul>
         <li>What’s happening now, what’s next, and anything planned for the current gap.</li>
-        <li><b>Sleep:</b> until noon it asks how you slept. From 6 PM it shows a bedtime, worked back from tomorrow’s first commitment, your get-ready time and your hours of sleep (tap <b>Change</b> to set them).</li>
+        <li><b>Sleep:</b> until noon it asks how you slept. From 6 PM it shows a bedtime, worked back from tomorrow’s first commitment (or a game day’s pre-game meal), your get-ready time and your hours of sleep (tap <b>Change</b> to set them).</li>
         <li><b>Energy:</b> after training (or from noon without it) it asks how you feel. <b>Wiped</b> puts rest ideas first for the rest of the day; <b>Fresh</b> puts study first.</li>
         <li><b>Water:</b> tap <b>+</b> for each 16 oz bottle. The goal is 6 on a rest day, 8 with practice or a lift, and 10 on a game or travel day.</li>
         <li><b>Game days:</b> a countdown to the game with each fuel step: a full meal 3–4 hours before, 16–20 oz of water 2 hours before, a small snack 1 hour before, a warm-up 45 minutes before, and water after. Tap a step to check it off.</li>
@@ -2769,8 +2779,13 @@ function eventsOn(day, byDay, nextWeek){
 
 // {wakeMin, bedMin (minutes after the previous midnight; negative means before it), first event or null}
 // On a break day, wake by the free-day time unless something starts early enough to need an earlier one.
+// On a game day the pre-game meal counts too, so waking up leaves time to eat it.
 function sleepPlan(events, dateText){
   var first = events[0] || null;
+  var meal = (gameDayFuel(events) || [])[0];
+  if(meal && meal.from > 0 && (!first || meal.from < first.startMin)){
+    first = {ref:{title:"Pre-game meal"}, startMin:meal.from};
+  }
   var onBreak = breakOn(dateText);
   var wake = first ? Math.max(0, first.startMin - state.sleep.readyMin) : FREE_DAY_WAKE_MIN;
   if(onBreak && wake >= FREE_DAY_WAKE_MIN){
@@ -2941,12 +2956,13 @@ function changeWater(date, step){
   renderSchedule();
 }
 
-/* Water pace: the goal spread evenly from wake-up to 8 PM. From noon, being WATER_BEHIND_AT or more
-   bottles behind that pace turns the line orange with how many to catch up. */
+/* Water pace: the goal spread evenly from wake-up to 8 PM. From noon, once a bottle is logged that day,
+   being WATER_BEHIND_AT or more bottles behind that pace turns the line orange with how many to catch up. */
 var WATER_PACE_END_MIN = 20*60, WATER_NUDGE_FROM_MIN = 12*60, WATER_BEHIND_AT = 2;
 
+// No nudge before the first bottle of the day, so a first visit doesn't open on a warning.
 function waterBehind(events, date, count, goal, minute){
-  if(minute < WATER_NUDGE_FROM_MIN) return 0;
+  if(minute < WATER_NUDGE_FROM_MIN || !count) return 0;
   var wake = sleepPlan(events, date).wakeMin;
   var share = WATER_PACE_END_MIN > wake ? (minute - wake)/(WATER_PACE_END_MIN - wake) : 1;
   var expected = Math.floor(goal * Math.max(0, Math.min(1, share)));
