@@ -2793,8 +2793,16 @@ function sleepPlan(events, dateText){
   if(onBreak && wake >= FREE_DAY_WAKE_MIN){
     return {wakeMin:FREE_DAY_WAKE_MIN, bedMin:FREE_DAY_WAKE_MIN - state.sleep.hours*60, first:null, breakName:onBreak.name};
   }
-  return {wakeMin:wake, bedMin:wake - state.sleep.hours*60, first:first};
+  // A late first commitment would mean a late bedtime, so bedtime stops at midnight and the wake-up
+  // moves earlier to keep the same hours of sleep. Break days and free days keep their 9 AM wake-up.
+  var bed = wake - state.sleep.hours*60;
+  if(first && bed > LATEST_BED_MIN){
+    return {wakeMin:LATEST_BED_MIN + state.sleep.hours*60, bedMin:LATEST_BED_MIN, first:first, capped:true};
+  }
+  return {wakeMin:wake, bedMin:bed, first:first};
 }
+// Minutes after midnight; 0 is midnight itself.
+var LATEST_BED_MIN = 0;
 
 function clockAt(min){ return minToClock(((min % 1440) + 1440) % 1440); }
 
@@ -2807,6 +2815,8 @@ function sleepLine(byDay, day, minute){
   var bedTonight = plan.bedMin + 1440;   // minutes after today's midnight
   var why = plan.breakName
     ? 'to wake at '+clockAt(plan.wakeMin)+' \u2014 '+escapeHtml(plan.breakName)
+    : plan.capped
+    ? 'to wake at '+clockAt(plan.wakeMin)+' \u2014 a steady bedtime, with time before '+escapeHtml(plan.first.ref.title)+' ('+minToClock(plan.first.startMin)+')'
     : plan.first
     ? 'to wake at '+clockAt(plan.wakeMin)+' for '+escapeHtml(plan.first.ref.title)+' ('+minToClock(plan.first.startMin)+')'
     : 'to wake at '+clockAt(plan.wakeMin)+' \u2014 tomorrow is free';
@@ -3025,7 +3035,9 @@ function renderSleepRecap(){
 function wakeLine(events, dateText){
   var plan = sleepPlan(events, dateText);
   return '<p class="day-wake">Wake up by '+clockAt(plan.wakeMin)+' <small>'+
-    (plan.breakName ? escapeHtml(plan.breakName)+' \u00b7 ' : plan.first ? lengthText(state.sleep.readyMin)+' before '+escapeHtml(plan.first.ref.title)+' \u00b7 ' : 'Nothing scheduled \u00b7 ')+
+    (plan.breakName ? escapeHtml(plan.breakName)+' \u00b7 '
+      : plan.capped ? 'steady bedtime, with time before '+escapeHtml(plan.first.ref.title)+' \u00b7 '
+      : plan.first ? lengthText(state.sleep.readyMin)+' before '+escapeHtml(plan.first.ref.title)+' \u00b7 ' : 'Nothing scheduled \u00b7 ')+
     'bed by '+clockAt(plan.bedMin)+' the night before</small></p>';
 }
 
