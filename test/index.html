@@ -460,6 +460,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .tour-card .tour-actions{display:flex;align-items:center;gap:8px;}
 .tour-card .tour-skip{margin-right:auto;background:none;border:none;padding:4px 0;font:inherit;font-size:14px;font-weight:700;color:var(--ink-soft);text-decoration:underline;cursor:pointer;}
 .tour-card .btn{font-size:16px;padding:6px 14px 4px;}
+/* Room below the page while the tour is open, so any outlined part can scroll above the card. */
+body.tour-open{padding-bottom:60vh;}
 .tour-target{outline:4px solid var(--orange) !important;outline-offset:4px;}
 .btn.secondary:hover{background:var(--surface-2);}
 .btn.ghost{background:transparent;color:var(--danger);border-color:var(--danger);box-shadow:none;font-size:13px;padding:4px 10px;font-family:var(--font-body);font-weight:700;}
@@ -3988,7 +3990,14 @@ function init(){
   });
   document.getElementById("snapshot").addEventListener("click", function(ev){
     var tile = ev.target.closest("[data-day]");
-    if(tile) toggleDay(tile.dataset.day);
+    if(!tile) return;
+    if(tourStep >= 0 && tourStep < TOUR_GAP_TIP){
+      state.selectedDay = tile.dataset.day;
+      renderSchedule();
+      tourDayTapped(ev);
+      return;
+    }
+    toggleDay(tile.dataset.day);
   });
   document.getElementById("recapHours").addEventListener("click", function(ev){
     var seasonBtn = ev.target.closest("[data-season]");
@@ -4119,11 +4128,9 @@ function showTourStep(index){
   var step = TOUR_STEPS[index];
   if(step.prepare) step.prepare();
   clearTourTarget();
+  document.body.classList.add("tour-open");
   var target = document.querySelector(step.target);
-  if(target){
-    target.classList.add("tour-target");
-    target.scrollIntoView({behavior:"smooth", block:"center"});
-  }
+  if(target) target.classList.add("tour-target");
   var last = index===TOUR_STEPS.length-1;
   var card = document.getElementById("tourCard");
   if(!card){
@@ -4133,6 +4140,8 @@ function showTourStep(index){
     card.setAttribute("role", "dialog");
     card.setAttribute("aria-label", "App tour");
     card.addEventListener("click", function(ev){
+      // Next and Back redraw the card, so the page-wide listener can't tell this tap was inside it.
+      ev.tourMovedOn = true;
       if(ev.target.closest("[data-tour-skip]")) endTour();
       if(ev.target.closest("[data-tour-back]")) showTourStep(tourStep-1);
       if(ev.target.closest("[data-tour-next]")){
@@ -4149,11 +4158,38 @@ function showTourStep(index){
       '<button type="button" class="btn" data-tour-next>'+(last ? 'Done' : 'Next')+'</button>'+
     '</div>';
   if(last) card.querySelector("[data-tour-back]").style.marginLeft = "auto";
+  if(target) scrollAboveTourCard(target, card);
 }
+
+// Scrolls the outlined part into the space above the tour card, so the card never covers it.
+// A part taller than that space starts near the top of the screen.
+var TOUR_SCROLL_MARGIN = 16;
+function scrollAboveTourCard(target, card){
+  var room = card.getBoundingClientRect().top - TOUR_SCROLL_MARGIN;
+  var box = target.getBoundingClientRect();
+  var top = box.height + TOUR_SCROLL_MARGIN <= room
+    ? box.top - (room - box.height)/2
+    : box.top - TOUR_SCROLL_MARGIN;
+  window.scrollTo({top:Math.max(0, window.scrollY + top), behavior:"smooth"});
+}
+
+// Tapping a day during the first two tips is what tip 2 asks for, so the tour moves on to the
+// gap menu tip for that day. After that, tapping anywhere outside the card ends the tour.
+var TOUR_GAP_TIP = 2;
+function tourDayTapped(ev){
+  if(tourStep < 0 || tourStep >= TOUR_GAP_TIP) return;
+  ev.tourMovedOn = true;
+  showTourStep(TOUR_GAP_TIP);
+}
+document.addEventListener("click", function(ev){
+  if(tourStep < TOUR_GAP_TIP || ev.tourMovedOn || ev.target.closest("#tourCard")) return;
+  endTour();
+});
 
 function endTour(){
   tourStep = -1;
   clearTourTarget();
+  document.body.classList.remove("tour-open");
   var card = document.getElementById("tourCard");
   if(card) card.remove();
   try{ localStorage.setItem(TOUR_SEEN_KEY, "yes"); }
