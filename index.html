@@ -662,6 +662,7 @@ details.acc .acc-body{padding:14px 16px;}
 .dots-label{font-size:12.5px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;color:var(--ink-soft);margin:0 0 4px;}
 .sleep-key{font-size:12.5px;color:var(--ink-soft);margin:0 0 24px;}
 .recap-note{margin:8px 0 0;font-size:13.5px;color:var(--ink-soft);}
+.recap-break{margin:0 0 16px;padding:8px 12px;font-size:14px;border-left:4px solid var(--navy);background:var(--surface-2);}
 @media (max-width:560px){ .recap-stats{grid-template-columns:1fr;} }
 
 .info-section{background:var(--surface);border-left:5px solid var(--orange);padding:16px 20px 8px;margin-bottom:22px;max-width:76ch;}
@@ -922,6 +923,7 @@ footer.foot{
   <section class="tab" id="tab-recap">
     <h2 class="section-title">Week recap</h2>
     <p class="section-sub">This week so far: your plans, check-ins and hours, plus how last week went. Picks come from the day panel on Schedule and from Fuel.</p>
+    <div id="recapBreak"></div>
     <div class="recap-stats" id="recapStats"></div>
     <h3 class="recap-heading">NCAA hours</h3>
     <div id="recapHours"></div>
@@ -2118,7 +2120,31 @@ function mostMissedDay(misses){
   return Object.keys(misses).sort(function(a,b){ return misses[b]-misses[a]; })[0];
 }
 
+/* Breaks in Recap: a note when this week or last had break days, "· break" on that week's
+   Follow-through column, and last week's tips start with "Over break:" after a mostly-break week. */
+var MOSTLY_BREAK_DAYS = 4;
+
+function breakDaysIn(weeksBack){
+  return DAYS.filter(function(d){ return breakOn(dateOfThisWeek(d, weeksBack)); }).length;
+}
+
+function renderRecapBreak(){
+  var from = dateOfThisWeek("Mon", 1), to = dateOfThisWeek("Sun");
+  var breaks = state.breaks.filter(function(b){ return b.from <= to && b.to >= from; })
+    .sort(function(a,b){ return a.from<b.from ? -1 : a.from>b.from ? 1 : 0; });
+  document.getElementById("recapBreak").innerHTML = breaks.map(function(b){
+    return '<p class="recap-break"><b>'+escapeHtml(b.name)+'</b> \u00b7 '+breakRangeText(b)+
+      '. Classes and study hall were paused, so it isn\u2019t a normal week to compare.</p>';
+  }).join("");
+}
+
 function followThroughTips(last){
+  var tips = lastWeekTips(last);
+  if(breakDaysIn(1) < MOSTLY_BREAK_DAYS) return tips;
+  return tips.map(function(tip){ return {day:tip.day, good:tip.good, text:"Over break: "+tip.text.charAt(0).toLowerCase()+tip.text.slice(1)}; });
+}
+
+function lastWeekTips(last){
   if(!last.hasCheckins) return [];
   var tips = [];
   var skipped = last.meals.planned-last.meals.done;
@@ -2144,7 +2170,8 @@ function renderFollowThrough(last, now){
     .concat([{label:"Meals eaten", part:"meals"}]);
   document.getElementById("recapFollow").innerHTML =
     '<div class="grid-scroll"><table class="recap-table"><thead><tr><th></th>'+
-      '<th>Last week<small>'+weekLabel(1)+'</small></th><th>This week so far<small>'+weekLabel(0)+'</small></th></tr></thead><tbody>'+
+      '<th>Last week'+(breakDaysIn(1) ? ' \u00b7 break' : '')+'<small>'+weekLabel(1)+'</small></th>'+
+      '<th>This week so far'+(breakDaysIn(0) ? ' \u00b7 break' : '')+'<small>'+weekLabel(0)+'</small></th></tr></thead><tbody>'+
     rows.map(function(r){
       return '<tr><td><b>'+r.label+'</b></td><td>'+(last.hasCheckins ? cell(last, r.part) : "\u2014")+'</td><td>'+cell(now, r.part)+'</td></tr>';
     }).join("")+'</tbody></table></div>'+
@@ -2245,6 +2272,7 @@ function renderRecap(){
     '<div class="recap-stat"><div class="label">Busy vs free</div><div class="value">'+Math.round(summary.busyMin/60)+'h \u00b7 '+Math.round(summary.freeMin/60)+'h</div>'+
       '<div class="detail">free time counted 5 AM\u201311 PM</div></div>';
 
+  renderRecapBreak();
   var week = countableWeek();
   renderHourLimit(week);
   var last = followThrough(1);
