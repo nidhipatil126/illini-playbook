@@ -260,6 +260,7 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .week-ahead li{padding:3px 0;font-size:14px;border-top:1px solid var(--line);}
 .week-ahead li:first-child{border-top:none;}
 .ahead-note{margin:10px 0 0;font-size:13px;color:var(--ink-soft);}
+.ahead-weekly{margin-top:4px;font-size:12.5px;color:var(--ink-soft);}
 /* Grocery list on Fuel: snacks this week's games, travel and snack picks need, plus your own items. */
 .grocery-card h3{margin:0 0 4px;font-family:var(--font-display);font-size:20px;}
 .grocery-card ul{list-style:none;margin:0 0 10px;padding:0;}
@@ -2018,6 +2019,15 @@ function toggleActivityDone(key){
 // An empty idea (the "Pick something to do…" line) clears the gap's pick.
 // A new pick is for just this week; the Every week switch makes it repeat. Choosing the weekly
 // pick again just drops this week's own pick. Clearing removes this week's pick first, then the weekly one.
+// A pick from Next week's day panel: saved for that week only; picking the weekly idea clears it.
+function setAheadPick(key, idea){
+  var weekKey = weekPickKey(key, -1);
+  if(!idea || idea===state.activityPicks[key]) delete state.weekPicks[weekKey];
+  else state.weekPicks[weekKey] = idea;
+  saveAllPicks();
+  renderSchedule();
+}
+
 function setActivityPick(key, idea){
   var weekKey = weekPickKey(key);
   if(!idea){
@@ -2262,6 +2272,34 @@ function planDay(day){
   document.getElementById("dayDetail").scrollIntoView({behavior:"smooth", block:"start"});
 }
 
+// One gap's ideas in the order the day lists them (break, energy dip, energy check-in, travel,
+// then exams), and its saved pick. weeksBack -1 is next week, whose energy isn't known yet.
+function gapIdeas(key, g, events, dateText, weeksBack){
+  var picked = pickValue(key, weeksBack);
+  // A study pick for an exam that's passed or removed no longer counts, so the gap shows as open.
+  if(picked && picked.indexOf(EXAM_STUDY_PREFIX)===0 && !pickedIdeaFor(key, weeksBack)) picked = null;
+  var kind = classifyGap(g, events).kind;
+  var ideas = ideasFor(g.end-g.start, kind);
+  var onBreak = !!breakOn(dateText);
+  if(onBreak) ideas = breakIdeas(ideas, g.end-g.start);
+  var slump = isSlumpGap(g);
+  if(slump){
+    var pickMeUps = slumpIdeas(g.end-g.start, kind);
+    ideas = pickMeUps.concat(ideas.filter(function(i){ return pickMeUps.indexOf(i)<0; }));
+  }
+  var energy = weeksBack ? null : energyForGap(dateText, g);
+  if(energy) ideas = energyOrder(ideas, energy);
+  var travel = travelSide(g, events);
+  if(travel) ideas = travelIdeas(ideas, travel, g.end-g.start);
+  // Before an exam, studying still comes first, even in the energy dip.
+  if(upcomingExam(dateText)) ideas = examsInWindow(dateText).map(function(x){ return examStudyIdea(key, x.exam.id, weeksBack); }).concat(studyFirst(ideas));
+  var custom = state.customIdeas[key];
+  if(custom && !ideas.some(function(i){ return i.name===custom.name; })) ideas.push(custom);
+  // Keep a saved pick visible even if it isn't among the ideas shown now.
+  if(picked && !ideas.some(function(i){ return ideaValue(i)===picked; })) ideas.push(pickedIdeaFor(key, weeksBack) || {name:picked});
+  return {ideas:ideas, picked:picked, onBreak:onBreak, slump:slump, energy:energy, travel:travel};
+}
+
 // Lists the open day's commitments and the free gaps between them, in time order.
 function renderDayDetail(byDay, weeksBack){
   var el = document.getElementById("dayDetail");
@@ -2301,26 +2339,9 @@ function renderDayDetail(byDay, weeksBack){
       '</div>'};
   })).concat(findGaps(events).map(function(g){
     var key = gapKey(day, g);
-    var picked = pickValue(key);
-    // A study pick for an exam that's passed or removed no longer counts, so the gap shows as open.
-    if(picked && picked.indexOf(EXAM_STUDY_PREFIX)===0 && !pickedIdeaFor(key)) picked = null;
-    var ideas = ideasFor(g.end-g.start, classifyGap(g, events).kind);
-    if(onBreak) ideas = breakIdeas(ideas, g.end-g.start);
-    var slump = isSlumpGap(g);
-    if(slump){
-      var pickMeUps = slumpIdeas(g.end-g.start, classifyGap(g, events).kind);
-      ideas = pickMeUps.concat(ideas.filter(function(i){ return pickMeUps.indexOf(i)<0; }));
-    }
-    var energy = energyForGap(dateText, g);
-    if(energy) ideas = energyOrder(ideas, energy);
-    var travel = travelSide(g, events);
-    if(travel) ideas = travelIdeas(ideas, travel, g.end-g.start);
-    // Before an exam, studying still comes first, even in the energy dip.
-    if(soon) ideas = examsInWindow(dateText).map(function(x){ return examStudyIdea(key, x.exam.id); }).concat(studyFirst(ideas));
+    var plan = gapIdeas(key, g, events, dateText, 0);
+    var ideas = plan.ideas, picked = plan.picked, slump = plan.slump, energy = plan.energy, travel = plan.travel;
     var custom = state.customIdeas[key];
-    if(custom && !ideas.some(function(i){ return i.name===custom.name; })) ideas.push(custom);
-    // Keep a saved pick visible even if it isn't among the ideas shown now.
-    if(picked && !ideas.some(function(i){ return ideaValue(i)===picked; })) ideas.push(pickedIdeaFor(key) || {name:picked});
     var formOpen = state.customFormGap===key;
     var meal = state.mealPicks[key];
     return {start:g.start, html:'<div class="day-detail-row free">'+
@@ -2373,10 +2394,25 @@ function aheadDayDetail(day, events, dateText){
       '<div class="what"><b>'+escapeHtml(e.ref.title)+'</b><small>'+meta.label+(e.ref.loc?' · '+escapeHtml(e.ref.loc):'')+'</small></div>'+
       '</div>'};
   }).concat(findGaps(events).map(function(g){
+    var key = gapKey(day, g);
+    var plan = gapIdeas(key, g, events, dateText, -1);
+    // A weekly pick from this week shows as planned; picking here saves for next week only.
     return {start:g.start, html:'<div class="day-detail-row free">'+
-      '<div class="time">'+minToClock(g.start)+'–'+minToClock(g.end)+'</div>'+
+      '<div class="time">'+minToClock(g.start)+'\u2013'+minToClock(g.end)+'</div>'+
       '<div class="swatch"></div>'+
-      '<div class="what">Free · '+lengthText(g.end-g.start)+' <small>'+classifyGap(g, events).label+' window</small></div>'+
+      '<div class="what">Free \u00b7 '+lengthText(g.end-g.start)+' <small>'+classifyGap(g, events).label+' window</small>'+
+        (plan.onBreak ? '<div class="slump-note">Break day \u2014 rest and side projects first</div>' : '')+
+        (plan.slump ? '<div class="slump-note">Energy dip \u2014 pick-me-ups first</div>' : '')+
+        (plan.travel ? '<div class="slump-note">'+TRAVEL_NOTES[plan.travel]+'</div>' : '')+
+        '<select class="idea-select'+(plan.picked?' is-picked':'')+'" data-ahead-gap="'+escapeAttr(key)+'" aria-label="Plan something for '+DAY_FULL[day]+' next week, '+minToClock(g.start)+' to '+minToClock(g.end)+'">'+
+          '<option value="">Plan something to do\u2026</option>'+
+          plan.ideas.map(function(idea){
+            return '<option value="'+escapeAttr(ideaValue(idea))+'"'+(ideaValue(idea)===plan.picked?' selected':'')+'>'+
+              escapeHtml(idea.name)+(idea.minutes?' \u00b7 '+lengthText(idea.minutes):'')+'</option>';
+          }).join("")+
+        '</select>'+
+        (plan.picked && !state.weekPicks[weekPickKey(key, -1)] ? '<div class="ahead-weekly">Planned every week</div>' : '')+
+      '</div>'+
       '</div>'};
   })).sort(function(a,b){ return a.start-b.start; });
   return '<div class="day-detail" role="region" aria-label="'+DAY_FULL[day]+' next week">'+
@@ -2387,7 +2423,7 @@ function aheadDayDetail(day, events, dateText){
     examLines(examsOn(dateText))+
     gameFuelCard(events)+travelCard(events)+
     (events.length ? rows.map(function(r){ return r.html; }).join("") : '<p class="empty-note">Free day — nothing scheduled.</p>')+
-    '<p class="ahead-note">Next week is a look ahead. Pick ideas for these gaps once the week starts.</p>'+
+    '<p class="ahead-note">Plans made here are for next week only. Mark them done once the week starts.</p>'+
     '</div>';
 }
 
@@ -3919,6 +3955,8 @@ function init(){
     if(planBtn) planDay(planBtn.dataset.planDay);
   });
   document.getElementById("dayDetail").addEventListener("change", function(ev){
+    var aheadMenu = ev.target.closest("select[data-ahead-gap]");
+    if(aheadMenu){ setAheadPick(aheadMenu.dataset.aheadGap, aheadMenu.value); return; }
     var ideaMenu = ev.target.closest("select[data-idea-gap]");
     if(!ideaMenu) return;
     if(ideaMenu.value===CUSTOM_OPTION){ openCustomForm(ideaMenu.dataset.ideaGap); return; }
