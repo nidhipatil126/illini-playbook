@@ -650,6 +650,13 @@ details.acc .acc-body{padding:14px 16px;}
 .hours-bar div{height:100%;background:var(--turf);}
 .hours-bar.near div{background:#B8860B;}
 .hours-bar.over div{background:var(--danger);}
+/* Weekly goals in Recap: a bar per group with a goal. */
+.goal-row{margin:0 0 10px;font-size:14.5px;}
+.goal-row .hours-bar{margin:4px 0 0;}
+.goals-form{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin:0 0 10px;}
+.goals-form label{font-size:12.5px;font-weight:700;color:var(--ink-soft);}
+.goals-form select{display:block;margin-top:2px;padding:5px 6px;font:inherit;font-size:14px;border:2px solid var(--ink);background:var(--surface);color:var(--ink);}
+.goals-actions{display:flex;gap:8px;margin:4px 0 24px;}
 .hours-status{margin:2px 0;font-size:14px;font-weight:700;}
 .hours-status.ok{color:var(--turf-2);}
 .hours-status.near{color:#7A5800;}
@@ -940,6 +947,8 @@ footer.foot{
     <h2 class="section-title">Week recap</h2>
     <p class="section-sub">This week so far: your plans, check-ins and hours, plus how last week went. Picks come from the day panel on Schedule and from Fuel.</p>
     <div id="recapBreak"></div>
+    <h3 class="recap-heading">Weekly goals</h3>
+    <div id="recapGoals" aria-live="polite"></div>
     <div class="recap-stats" id="recapStats"></div>
     <h3 class="recap-heading team-only">NCAA hours</h3>
     <div id="recapHours" class="team-only"></div>
@@ -1121,6 +1130,7 @@ var ACTIVITY_DONE_KEY = STORAGE_PREFIX + "illini-playbook-activity-done-v1";
 var CUSTOM_IDEAS_KEY = STORAGE_PREFIX + "illini-playbook-custom-ideas-v1";
 var SEASON_KEY = STORAGE_PREFIX + "illini-playbook-season-v1";
 var TEAM_KEY = STORAGE_PREFIX + "illini-playbook-team-v1";
+var GOALS_KEY = STORAGE_PREFIX + "illini-playbook-goals-v1";
 var TOUR_SEEN_KEY = STORAGE_PREFIX + "illini-playbook-tour-seen-v1";
 var MEAL_EATEN_KEY = STORAGE_PREFIX + "illini-playbook-meal-eaten-v1";
 var EXAMS_KEY = STORAGE_PREFIX + "illini-playbook-exams-v1";
@@ -1186,6 +1196,8 @@ var state = {
   breakFormOpen: false, // whether the Breaks card's "Add break" form is showing
   weekAhead: false,     // true while Schedule shows next week (view only)
   fuelOpenGap: null,    // gap key Fuel should open next time it renders (from Next up's meal reminder)
+  goals: {},            // group -> weekly goal in minutes (recover, study, grow, rest); missing means no goal
+  goalsFormOpen: false, // whether Recap's weekly goals form is showing
   onTeam: true,         // false in non-athlete mode: no NCAA hours or game fuel in Recap, Move ideas instead of recovery
   grocery: {own:[], checked:{}}, // own: item names typed in; checked: "monday date|item" -> true
   gameFuelDone: {},     // "date|step" (meal, water, snack, refill) -> true for game-day fuel steps checked off
@@ -2310,8 +2322,110 @@ function hourLimitTips(week){
   return tips;
 }
 
+/* Weekly goals: hours per group (Move/Recover, Study, Grow, Rest), counted from ideas marked done this
+   week. From Thursday, a goal that's behind suggests a later open gap that fits one of its ideas. */
+var GOAL_HOUR_CHOICES = [0, 1, 2, 3, 4, 5, 6, 8, 10];
+var GOALS_BEHIND_FROM_DAY = 3; // Thursday, counting Monday as 0
+var MAX_GOAL_TIPS = 2;
+
+function loadGoals(){
+  var saved = loadPickMap(GOALS_KEY);
+  state.goals = {};
+  IDEA_GROUPS.forEach(function(group){
+    var minutes = saved[group];
+    if(typeof minutes==="number" && minutes > 0 && minutes <= 24*60) state.goals[group] = minutes;
+  });
+}
+
+// Minutes of ideas marked done this week, by group.
+function goalProgress(){
+  var byDay = expandByDay();
+  var done = {};
+  IDEA_GROUPS.forEach(function(group){ done[group] = 0; });
+  DAYS.forEach(function(d){
+    findGaps(byDay[d]).forEach(function(g){
+      var key = gapKey(d, g);
+      var idea = pickedIdeaFor(key);
+      if(idea && state.activityDone[doneKey(d, key, ideaValue(idea))]) done[idea.group] += idea.minutes || 0;
+    });
+  });
+  return done;
+}
+
+function renderGoals(){
+  var el = document.getElementById("recapGoals");
+  if(state.goalsFormOpen){
+    el.innerHTML = '<div class="goals-form">'+IDEA_GROUPS.map(function(group){
+        var current = Math.round((state.goals[group] || 0)/60);
+        return '<label>'+groupName(group)+'<select data-goal="'+group+'">'+GOAL_HOUR_CHOICES.map(function(h){
+          return '<option value="'+h+'"'+(h===current ? ' selected' : '')+'>'+(h ? h+'h a week' : 'No goal')+'</option>';
+        }).join("")+'</select></label>';
+      }).join("")+'</div>'+
+      '<div class="goals-actions"><button type="button" class="btn" data-goals-save>Save goals</button>'+
+      '<button type="button" class="btn secondary" data-goals-cancel>Cancel</button></div>';
+    return;
+  }
+  var groups = IDEA_GROUPS.filter(function(group){ return state.goals[group]; });
+  if(!groups.length){
+    el.innerHTML = '<p class="recap-note">No weekly goals yet. Set hours for '+IDEA_GROUPS.map(groupName).join(", ")+
+      ', and Recap tracks them from ideas you mark done.</p>'+
+      '<div class="goals-actions"><button type="button" class="btn secondary" data-goals-edit>Set goals</button></div>';
+    return;
+  }
+  var done = goalProgress();
+  el.innerHTML = groups.map(function(group){
+    var goal = state.goals[group], have = done[group];
+    var share = Math.min(1, have/goal);
+    return '<div class="goal-row"><b>'+groupName(group)+'</b> · '+hoursText(have)+' of '+hoursText(goal)+
+      (have >= goal ? ' ✓' : '')+
+      '<div class="hours-bar" role="img" aria-label="'+groupName(group)+': '+hoursText(have)+' of '+hoursText(goal)+'"><div style="width:'+Math.round(share*100)+'%"></div></div></div>';
+  }).join("")+
+  '<div class="goals-actions"><button type="button" class="btn secondary" data-goals-edit>Edit goals</button></div>';
+}
+
+function saveGoals(){
+  var goals = {};
+  document.querySelectorAll("#recapGoals [data-goal]").forEach(function(select){
+    var hours = +select.value;
+    if(hours > 0) goals[select.dataset.goal] = hours*60;
+  });
+  state.goals = goals;
+  savePickMap(GOALS_KEY, goals);
+  state.goalsFormOpen = false;
+  renderRecap();
+}
+
+// From Thursday: for each goal that's behind, a later open gap this week that fits one of its ideas.
+function goalTips(){
+  var now = clockNow();
+  var todayIdx = (now.getDay()+6)%7;
+  if(todayIdx < GOALS_BEHIND_FROM_DAY) return [];
+  var minute = now.getHours()*60+now.getMinutes();
+  var done = goalProgress();
+  var byDay = expandByDay();
+  var tips = [];
+  IDEA_GROUPS.filter(function(group){ return state.goals[group] && done[group] < state.goals[group]; }).forEach(function(group){
+    if(tips.length >= MAX_GOAL_TIPS) return;
+    var found = null;
+    DAYS.slice(todayIdx).some(function(d, i){
+      var events = byDay[d];
+      return findGaps(events).some(function(g){
+        if(i===0 && g.end <= minute) return false;
+        var key = gapKey(d, g);
+        if(pickValue(key)) return false;
+        var idea = ideasFor(g.end-g.start, classifyGap(g, events).kind, gapSeed(key)).filter(function(x){ return x.group===group; })[0];
+        if(idea){ found = {day:d, gap:g, idea:idea}; return true; }
+        return false;
+      });
+    });
+    if(found) tips.push({day:found.day, text:groupName(group)+" "+hoursText(done[group])+" of "+hoursText(state.goals[group])+
+      " — "+DAY_FULL[found.day]+"’s "+minToClock(found.gap.start)+" gap fits "+found.idea.name});
+  });
+  return tips;
+}
+
 function recapSuggestions(summary, last, week){
-  var tips = (state.onTeam ? hourLimitTips(week) : []).concat(followThroughTips(last));
+  var tips = (state.onTeam ? hourLimitTips(week) : []).concat(goalTips()).concat(followThroughTips(last));
   var byBusy = summary.days.slice().sort(function(a,b){ return b.busyMin-a.busyMin; });
   var byOpen = summary.days.filter(function(d){ return d.longestOpen; })
     .sort(function(a,b){ return (b.gaps-b.planned)-(a.gaps-a.planned) || b.freeMin-a.freeMin; });
@@ -2356,6 +2470,7 @@ function renderRecap(){
       '<div class="detail">free time counted 5 AM\u201311 PM</div></div>';
 
   renderRecapBreak();
+  renderGoals();
   var week = countableWeek();
   renderHourLimit(week);
   var last = followThrough(1);
@@ -3318,7 +3433,7 @@ var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
   return [STORAGE_KEY, PROFILE_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
-    SEASON_KEY, TEAM_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
+    SEASON_KEY, TEAM_KEY, GOALS_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
 
@@ -4135,6 +4250,7 @@ function loadSavedPlan(){
   loadCustomIdeas();
   loadSeason();
   loadTeam();
+  loadGoals();
   // With no saved activity level, a non-athlete starts on Light instead of the athlete default.
   if(!state.onTeam && !hasSavedProfile()) state.profile.load = "rest";
   loadMealEaten();
@@ -4284,6 +4400,11 @@ function init(){
   });
   document.getElementById("grocery").addEventListener("keydown", function(ev){
     if(ev.key==="Enter" && ev.target.closest("[data-grocery-new]")){ ev.preventDefault(); addGroceryItem(); }
+  });
+  document.getElementById("recapGoals").addEventListener("click", function(ev){
+    if(ev.target.closest("[data-goals-edit]")){ state.goalsFormOpen = true; renderGoals(); }
+    if(ev.target.closest("[data-goals-cancel]")){ state.goalsFormOpen = false; renderGoals(); }
+    if(ev.target.closest("[data-goals-save]")) saveGoals();
   });
   document.getElementById("teamCard").addEventListener("click", function(ev){
     var teamBtn = ev.target.closest("[data-team]");
