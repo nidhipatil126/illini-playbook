@@ -1185,6 +1185,7 @@ var state = {
   breaks: [],           // {id, name, from, to}: date ranges when classes and study hall pause
   breakFormOpen: false, // whether the Breaks card's "Add break" form is showing
   weekAhead: false,     // true while Schedule shows next week (view only)
+  fuelOpenGap: null,    // gap key Fuel should open next time it renders (from Next up's meal reminder)
   onTeam: true,         // false in non-athlete mode: no NCAA hours or game fuel in Recap, Move ideas instead of recovery
   grocery: {own:[], checked:{}}, // own: item names typed in; checked: "monday date|item" -> true
   gameFuelDone: {},     // "date|step" (meal, water, snack, refill) -> true for game-day fuel steps checked off
@@ -1233,6 +1234,11 @@ function loadProfile(){
     }
   }catch(e){ /* storage unavailable or unreadable — keep the default profile */ }
 }
+function hasSavedProfile(){
+  try{ return localStorage.getItem(PROFILE_KEY)!==null; }
+  catch(e){ return false; /* storage unavailable \u2014 nothing saved */ }
+}
+
 function saveProfile(){
   try{ localStorage.setItem(PROFILE_KEY, JSON.stringify(state.profile)); }
   catch(e){ /* storage unavailable — profile still holds for this session */ }
@@ -1901,10 +1907,13 @@ function loadTeam(){
 
 function setOnTeam(onTeam){
   state.onTeam = onTeam;
+  // Off a team, a class day starts on Light rather than the athlete default of Hard.
+  if(!onTeam && state.profile.load==="hard"){ state.profile.load = "rest"; saveProfile(); renderProfileInputs(); }
   try{ localStorage.setItem(TEAM_KEY, onTeam ? "yes" : "no"); }
   catch(e){ /* storage unavailable \u2014 the choice still holds for this session */ }
   document.body.classList.toggle("no-team", !onTeam);
   renderTeamCard();
+  renderLoadLabels();
   renderSchedule();
   renderRecap();
 }
@@ -2777,6 +2786,8 @@ function nextUpLines(byDay, now){
 
   lines.push(gameCountdown(events, minute, dateTextOf(now)));
   lines.push(waterLine(events, dateTextOf(now), minute));
+  var mealReminder = unplannedMealLine(day, events, minute);
+  if(mealReminder) lines.push(mealReminder);
 
   var next = events.find(function(e){ return e.startMin>minute; });
   if(state.commitments.length===0){
@@ -2798,6 +2809,33 @@ function nextUpLines(byDay, now){
   if(minute < SLEEP_ASK_UNTIL_MIN) lines.push(sleepCheckIn(now));
   if(shouldAskEnergy(events, minute)) lines.push(energyCheckIn(now));
   return {day:day, html:lines.join("")};
+}
+
+/* Meal reminder: from 10 AM, if today's lunch window has no meal picked, Next up says so with a button
+   that opens that gap on Fuel; dinner the same from 3 PM. It goes once a meal is picked or the window ends. */
+var MEAL_REMINDERS = [{meal:"lunch", from:10*60}, {meal:"dinner", from:15*60}];
+
+function unplannedMealLine(day, events, minute){
+  var gaps = findGaps(events);
+  var due = MEAL_REMINDERS.filter(function(r){ return minute >= r.from; }).map(function(r){
+    var windows = gaps.filter(function(g){ return gapMealPeriod(g)===r.meal; });
+    if(windows.some(function(g){ return state.mealPicks[gapKey(day, g)]; })) return null;
+    var open = windows.filter(function(g){ return g.end > minute; })[0];
+    return open ? {meal:r.meal, key:gapKey(day, open)} : null;
+  }).filter(Boolean)[0];
+  if(!due) return "";
+  return '<p class="sleep-line meal-reminder"><b>No '+due.meal+' planned</b> '+
+    '<button type="button" class="pick-btn" data-pick-meal="'+escapeAttr(due.key)+'">Pick '+due.meal+' \u2192</button></p>';
+}
+
+// "Pick lunch": open Fuel on that day with that gap's foods showing.
+function pickMealFor(key){
+  state.fuelDay = key.split("|")[0];
+  state.fuelOpenGap = key;
+  showTab("fuel");
+  state.fuelOpenGap = null;
+  var card = document.querySelector('#gapResults details.gap-card[data-gap="'+key+'"]');
+  if(card) card.scrollIntoView({behavior:"smooth", block:"start"});
 }
 
 /* Sunday planning nudge: from 4 PM on Sunday, Next up says how many of next week's gaps are still
@@ -3355,6 +3393,7 @@ function usePastedPlan(){
   loadSavedPlan();
   state.selectedDay = null; state.changeFormFor = null; state.customFormGap = null; state.expandedGaps = {};
   state.oneTimeFormOpen = false; state.breakFormOpen = false;
+  renderLoadLabels();
   movePlan = {mode:"done", commitments:movePlan.commitments, exams:movePlan.exams};
   startFreshMessage = {text:"", count:-1};
   renderCommitList(); renderExamList(); renderBreaks(); renderTeamCard(); renderProfileInputs(); renderSchedule(); renderMovePlan();
@@ -3620,8 +3659,10 @@ function rankedFoodsFor(gap, classification, goal){
   return pool;
 }
 
+function loadLabel(load){ return (state.onTeam ? LOAD_LABELS : NO_TEAM_LOAD_LABELS)[load]; }
+
 function profileLabel(profile){
-  return profile.weight+" lb, "+LOAD_LABELS[profile.load];
+  return profile.weight+" lb, "+loadLabel(profile.load);
 }
 
 function renderFuelChange(goal, changedCount, shownCount){
@@ -3769,7 +3810,9 @@ function renderFuel(){
   }
 
   // Keep open whichever gaps were open before re-rendering (e.g. after picking a food); otherwise open the first.
-  var openKeys = Array.prototype.map.call(el.querySelectorAll("details.gap-card[open]"), function(d){ return d.dataset.gap; });
+  // A "Pick lunch" tap from Next up opens just that gap.
+  var openKeys = state.fuelOpenGap ? [state.fuelOpenGap]
+    : Array.prototype.map.call(el.querySelectorAll("details.gap-card[open]"), function(d){ return d.dataset.gap; });
 
   var gapKeys = gaps.map(function(gap){ return gapKey(state.fuelDay, gap); });
   var anyStillOpen = gapKeys.some(function(key){ return openKeys.indexOf(key)!==-1; });
@@ -3871,6 +3914,21 @@ function updateProfile(weight, load){
   renderCalc();
   renderFuel();
   renderInfo();
+}
+
+/* In non-athlete mode the training load reads as how active the day is; the meal math is the same. */
+var LOAD_CHOICES = {
+  team:{label:"Training load", rest:"Rest day", moderate:"Moderate", hard:"Hard / two-a-day"},
+  noTeam:{label:"How active is your day?", rest:"Light (classes only)", moderate:"Active (a workout)", hard:"Very active"}
+};
+var NO_TEAM_LOAD_LABELS = {rest:"light day", moderate:"active day", hard:"very active day"};
+
+function renderLoadLabels(){
+  var words = state.onTeam ? LOAD_CHOICES.team : LOAD_CHOICES.noTeam;
+  ["fuel-load", "c-load"].forEach(function(id){
+    document.querySelector('label[for="'+id+'"]').textContent = words.label;
+    Array.prototype.forEach.call(document.getElementById(id).options, function(option){ option.textContent = words[option.value]; });
+  });
 }
 
 function renderProfileInputs(){
@@ -4001,7 +4059,7 @@ function renderInfo(){
     "<b>Weight:</b> "+example.weight+" lb = "+kg.toFixed(1)+" kg",
     "<b>Protein:</b> "+proteinMid+" g/kg (middle of "+rangeText(PROTEIN_G_PER_KG)+") × "+kg.toFixed(1)+" kg ÷ "+
       MEALS_PER_DAY+" meals ≈ <b>"+goal.protein+" g per meal</b>",
-    "<b>Carbs:</b> "+carbMid+" g/kg (middle of "+rangeText(carbRange)+" for "+LOAD_LABELS[example.load]+") × "+kg.toFixed(1)+" kg ÷ "+
+    "<b>Carbs:</b> "+carbMid+" g/kg (middle of "+rangeText(carbRange)+" for "+loadLabel(example.load)+") × "+kg.toFixed(1)+" kg ÷ "+
       MEALS_PER_DAY+" meals ≈ <b>"+goal.carbs+" g per meal</b>"
   ];
   document.getElementById("info-steps").innerHTML = steps.map(function(s){ return "<li>"+s+"</li>"; }).join("");
@@ -4034,6 +4092,8 @@ function loadSavedPlan(){
   loadCustomIdeas();
   loadSeason();
   loadTeam();
+  // With no saved activity level, a non-athlete starts on Light instead of the athlete default.
+  if(!state.onTeam && !hasSavedProfile()) state.profile.load = "rest";
   loadMealEaten();
   loadExams();
   loadWeekChanges();
@@ -4056,6 +4116,7 @@ function init(){
   renderExamList();
   renderBreaks();
   renderTeamCard();
+  renderLoadLabels();
   renderMovePlan();
   renderDirectory();
   buildFuelDaySelector();
@@ -4081,6 +4142,8 @@ function init(){
     var energyResultBtn = ev.target.closest("[data-energy-result]");
     if(energyResultBtn) setEnergyResult(energyResultBtn.dataset.energyDate, energyResultBtn.dataset.energyResult);
     if(ev.target.closest("[data-plan-ahead]")) planNextWeek();
+    var mealBtn = ev.target.closest("[data-pick-meal]");
+    if(mealBtn) pickMealFor(mealBtn.dataset.pickMeal);
     var waterBtn = ev.target.closest("[data-water]");
     if(waterBtn) changeWater(waterBtn.dataset.waterDate, +waterBtn.dataset.water);
     var fuelBtn = ev.target.closest("[data-game-fuel]");
