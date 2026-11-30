@@ -971,7 +971,7 @@ footer.foot{
         <li>A pick is for <b>Just this week</b> unless you switch it to <b>Every week</b> under the menu.</li>
         <li><b>Change this week</b> on a commitment skips it or moves its time for this week only. <b>+ Add one-time event</b> adds something to just that day.</li>
         <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist, the gap before it lists packing first, and the gap after it lists a real meal first.</li>
-        <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and career ideas first, and the wake-up is 9 AM unless something starts earlier. On the last day, Next up says classes start tomorrow.</li>
+        <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and Grow (career) ideas first, and the wake-up is 9 AM unless something starts earlier. On the last day, Next up says classes start tomorrow.</li>
         <li><b>Next week</b> (switch above the day tiles) shows next week’s days with its busiest day, earliest start, exams, breaks and travel. It’s a look only; pick ideas once the week starts.</li>
         <li>Gaps between 1 and 4 PM list pick-me-ups first for the afternoon energy dip. From 3 days before an exam or deadline, study ideas come first.</li>
       </ul>
@@ -1614,11 +1614,16 @@ var ACTIVITY_IDEAS = [
   {name:"Email a professor about travel", minutes:15, group:"study", team:true},
   {name:"Review flashcards", minutes:20, group:"study"},
   {name:"Review game film", minutes:30, group:"study", team:true},
-  {name:"Update your r\u00e9sum\u00e9", minutes:45, group:"study", career:true},
   {name:"Study hall hours", minutes:60, group:"study"},
-  {name:"Career fair prep", minutes:90, group:"study", career:true},
-  // Only offered on break days (see breakIdeas).
-  {name:"Work on a side project", minutes:60, group:"study", career:true, when:"break"},
+  // Grow: career ideas for longer gaps (side projects, applications, people).
+  {name:"Polish LinkedIn", minutes:20, group:"grow"},
+  {name:"Push a commit to your project", minutes:30, group:"grow"},
+  {name:"Coffee chat with someone in your field", minutes:30, group:"grow"},
+  {name:"Apply to an internship", minutes:45, group:"grow"},
+  {name:"Update your r\u00e9sum\u00e9", minutes:45, group:"grow"},
+  {name:"Work on a side project", minutes:60, group:"grow"},
+  {name:"Go to office hours", minutes:60, group:"grow"},
+  {name:"Career fair prep", minutes:90, group:"grow"},
   // Only offered right before or after travel (see travelIdeas).
   {name:"Pack a snack bag", minutes:15, group:"recover", when:"beforeTravel"},
   {name:"Fill water bottles", minutes:5, group:"recover", when:"beforeTravel"},
@@ -1632,37 +1637,45 @@ var ACTIVITY_IDEAS = [
   {name:"Snack: fruit + protein", minutes:10, group:"recover", when:"slump"},
   {name:"Cold water + stretch", minutes:5, group:"recover", when:"slump"}
 ];
-var IDEA_GROUPS = ["recover", "study", "rest"];
-// Ideas only offered on break days or around travel, never in the usual per-group picks.
-var ONLY_WHEN = ["break", "beforeTravel", "afterTravel"];
-var IDEA_GROUP_NAMES = {recover:"Recover", study:"Study", rest:"Rest"};
+var IDEA_GROUPS = ["recover", "study", "grow", "rest"];
+// Ideas only offered around travel, never in the usual per-group picks.
+var ONLY_WHEN = ["beforeTravel", "afterTravel"];
+var IDEA_GROUP_NAMES = {recover:"Recover", study:"Study", grow:"Grow", rest:"Rest"};
 // In non-athlete mode the recover group is shown as Move.
 function groupName(group){ return group==="recover" && !state.onTeam ? "Move" : IDEA_GROUP_NAMES[group]; }
 // Ideas marked team:true are athlete-only and team:false are non-athlete only; the rest suit anyone.
 function fitsMode(idea){ return idea.team===undefined || idea.team===state.onTeam; }
 
 // For each group, the best idea that fits the gap: after training, recovery-only ideas first; otherwise the longest.
-function ideasFor(gapMinutes, gapKind){
+// Grow ideas rotate through the ones that fit, by gap (seed), so a week's long gaps don't all
+// suggest the same thing; the other groups take their longest idea that fits.
+function ideasFor(gapMinutes, gapKind, seed){
   var afterTraining = gapKind==="rec";
   return IDEA_GROUPS.map(function(group){
-    return ACTIVITY_IDEAS.filter(function(idea){
+    var fits = ACTIVITY_IDEAS.filter(function(idea){
       if(idea.group!==group || idea.minutes > gapMinutes || !fitsMode(idea)) return false;
       if(idea.when==="after") return afterTraining;
       if(idea.when==="notAfter") return !afterTraining;
       return ONLY_WHEN.indexOf(idea.when) < 0;
-    }).sort(function(a,b){ return (b.when==="after")-(a.when==="after") || b.minutes-a.minutes; })[0];
+    }).sort(function(a,b){ return (b.when==="after")-(a.when==="after") || b.minutes-a.minutes; });
+    if(group==="grow" && fits.length) return fits[(seed || 0) % fits.length];
+    return fits[0];
   }).filter(Boolean);
 }
 
-/* Break days: rest first, then a career idea (résumé, side project) in place of the usual study one. */
-var BREAK_GROUP_ORDER = ["rest", "study", "recover"];
+// A steady number for a gap key ("Mon|590-870"), used to rotate Grow ideas.
+function gapSeed(key){
+  var day = DAYS.indexOf(key.split("|")[0]);
+  var start = +key.split("|")[1].split("-")[0];
+  return day + Math.floor(start/60);
+}
 
-function breakIdeas(ideas, gapMinutes){
-  var career = ACTIVITY_IDEAS.filter(function(idea){ return idea.career && idea.minutes <= gapMinutes; })
-    .sort(function(a,b){ return b.minutes-a.minutes; })[0];
-  var swapped = ideas.map(function(idea){ return idea.group==="study" && career ? career : idea; });
-  if(career && !swapped.some(function(i){ return i===career; })) swapped.push(career);
-  return swapped.sort(function(a,b){ return BREAK_GROUP_ORDER.indexOf(a.group)-BREAK_GROUP_ORDER.indexOf(b.group); });
+/* Break days: rest first, then a Grow idea, with coursework ideas left out (exam study is added later). */
+var BREAK_GROUP_ORDER = ["rest", "grow", "recover"];
+
+function breakIdeas(ideas){
+  return ideas.filter(function(idea){ return idea.group!=="study"; })
+    .sort(function(a,b){ return BREAK_GROUP_ORDER.indexOf(a.group)-BREAK_GROUP_ORDER.indexOf(b.group); });
 }
 
 /* Travel days: the gap right before a Travel event lists packing ideas first, and the gap right
@@ -2107,7 +2120,7 @@ function setActivityPick(key, idea){
 // and how much picked time goes to recovery, study and rest. Picks for gaps that no longer exist are ignored.
 function weekSummary(){
   var byDay = expandByDay();
-  var groupMinutes = {recover:0, study:0, rest:0};
+  var groupMinutes = {recover:0, study:0, grow:0, rest:0};
   var days = DAYS.map(function(d){
     var events = byDay[d];
     var gaps = findGaps(events);
@@ -2131,7 +2144,7 @@ function weekSummary(){
 
 /* Follow-through: how many picked ideas were marked done in a week. The plan repeats, so a week's
    plans are today's picks; this week only counts days up to today. */
-var FOLLOW_GROUP_WORDS = {recover:"Recovery", study:"Study", rest:"Rest"};
+var FOLLOW_GROUP_WORDS = {recover:"Recovery", study:"Study", grow:"Grow", rest:"Rest"};
 
 function followThrough(weeksBack){
   var byDay = expandByDay(weeksBack);
@@ -2323,8 +2336,8 @@ function renderRecap(){
   document.getElementById("recapStats").innerHTML =
     '<div class="recap-stat"><div class="label">Gaps planned</div><div class="value">'+summary.planned+' of '+summary.gaps+'</div>'+
       '<div class="detail">'+(summary.gaps-summary.planned)+' still open</div></div>'+
-    '<div class="recap-stat"><div class="label">'+groupName("recover")+' \u00b7 Study \u00b7 Rest</div><div class="value">'+
-      hoursText(gm.recover)+' \u00b7 '+hoursText(gm.study)+' \u00b7 '+hoursText(gm.rest)+'</div>'+
+    '<div class="recap-stat"><div class="label">'+groupName("recover")+' \u00b7 Study \u00b7 Grow \u00b7 Rest</div><div class="value">'+
+      hoursText(gm.recover)+' \u00b7 '+hoursText(gm.study)+' \u00b7 '+hoursText(gm.grow)+' \u00b7 '+hoursText(gm.rest)+'</div>'+
       '<div class="detail">from ideas you picked</div></div>'+
     '<div class="recap-stat"><div class="label">Busy vs free</div><div class="value">'+Math.round(summary.busyMin/60)+'h \u00b7 '+Math.round(summary.freeMin/60)+'h</div>'+
       '<div class="detail">free time counted 5 AM\u201311 PM</div></div>';
@@ -2364,9 +2377,9 @@ function gapIdeas(key, g, events, dateText, weeksBack){
   // A study pick for an exam that's passed or removed no longer counts, so the gap shows as open.
   if(picked && picked.indexOf(EXAM_STUDY_PREFIX)===0 && !pickedIdeaFor(key, weeksBack)) picked = null;
   var kind = classifyGap(g, events).kind;
-  var ideas = ideasFor(g.end-g.start, kind);
+  var ideas = ideasFor(g.end-g.start, kind, gapSeed(key));
   var onBreak = !!breakOn(dateText);
-  if(onBreak) ideas = breakIdeas(ideas, g.end-g.start);
+  if(onBreak) ideas = breakIdeas(ideas);
   var slump = isSlumpGap(g);
   if(slump){
     var pickMeUps = slumpIdeas(g.end-g.start, kind);
@@ -2957,7 +2970,7 @@ function sleepCheckIn(now){
    For the rest of that day, Wiped puts rest and recovery ideas first and Fresh puts study first. */
 var ENERGY_RESULTS = {wiped:"Wiped", okay:"Okay", fresh:"Fresh"};
 var ENERGY_ASK_NO_TRAINING_FROM_MIN = 12*60;
-var ENERGY_GROUP_ORDER = {wiped:["rest", "recover", "study"], fresh:["study", "recover", "rest"]};
+var ENERGY_GROUP_ORDER = {wiped:["rest", "recover", "grow", "study"], fresh:["study", "grow", "recover", "rest"]};
 var ENERGY_NOTES = {wiped:"You\u2019re wiped \u2014 rest first", fresh:"You\u2019re fresh \u2014 study first"};
 
 function loadEnergyLog(){
@@ -4204,7 +4217,7 @@ var TOUR_STEPS = [
   {target:"#nextUp", text:"<b>Next up</b> shows what\u2019s happening now and what\u2019s next today, with anything you planned for this free time."},
   {target:"#snapshot", text:"Tap a <b>day</b> to see its plan and the free gaps between commitments."},
   {target:"#dayDetail", prepare:function(){ if(!state.selectedDay){ state.selectedDay = todayName(); renderSchedule(); } },
-    text:"Each free gap has a menu. <b>Pick something to do</b> (Recover, Study or Rest), or choose <b>Something else\u2026</b> to add your own. Tap <b>Mark done</b> when you finish."},
+    text:"Each free gap has a menu. <b>Pick something to do</b> (Recover, Study, Grow or Rest), or choose <b>Something else\u2026</b> to add your own. Tap <b>Mark done</b> when you finish."},
   {target:'nav.tabs button[data-tab="recap"]',
     text:"<b>Recap</b> shows how your week went: plans done, NCAA hours and exam prep."}
 ];
