@@ -676,6 +676,9 @@ details.acc .acc-body{padding:14px 16px;}
 .sleep-dots .dot.met{background:var(--turf);border-color:var(--turf);}
 .sleep-dots .dot.half{background:#E5B53A;border-color:#E5B53A;}
 .water-done{font-size:13px;font-weight:800;color:var(--turf);}
+.timer-line{padding:6px 8px;border-left:4px solid var(--turf);background:var(--surface-2);}
+.timer-line [data-timer-left]{font-variant-numeric:tabular-nums;font-weight:800;}
+.timer-line .pick-btn + .pick-btn{margin-left:6px;}
 .water-line.is-behind{border-left:4px solid var(--orange);padding-left:8px;}
 .water-behind{font-weight:700;color:var(--orange-2);}
 .water-buttons{display:inline-flex;gap:6px;margin-left:4px;}
@@ -1131,6 +1134,7 @@ var CUSTOM_IDEAS_KEY = STORAGE_PREFIX + "illini-playbook-custom-ideas-v1";
 var SEASON_KEY = STORAGE_PREFIX + "illini-playbook-season-v1";
 var TEAM_KEY = STORAGE_PREFIX + "illini-playbook-team-v1";
 var GOALS_KEY = STORAGE_PREFIX + "illini-playbook-goals-v1";
+var TIMER_KEY = STORAGE_PREFIX + "illini-playbook-timer-v1";
 var TOUR_SEEN_KEY = STORAGE_PREFIX + "illini-playbook-tour-seen-v1";
 var MEAL_EATEN_KEY = STORAGE_PREFIX + "illini-playbook-meal-eaten-v1";
 var EXAMS_KEY = STORAGE_PREFIX + "illini-playbook-exams-v1";
@@ -1196,6 +1200,8 @@ var state = {
   breakFormOpen: false, // whether the Breaks card's "Add break" form is showing
   weekAhead: false,     // true while Schedule shows next week (view only)
   fuelOpenGap: null,    // gap key Fuel should open next time it renders (from Next up's meal reminder)
+  timer: null,          // running focus timer: {key, date, idea, name, endsAt, pausedLeft} (times in ms)
+  timerDone: null,      // name of the idea a timer just finished, shown in Next up
   goals: {},            // group -> weekly goal in minutes (recover, study, grow, rest); missing means no goal
   goalsFormOpen: false, // whether Recap's weekly goals form is showing
   onTeam: true,         // false in non-athlete mode: no NCAA hours or game fuel in Recap, Move ideas instead of recovery
@@ -2880,6 +2886,8 @@ function nextUpLines(byDay, now){
   var minute = now.getHours()*60 + now.getMinutes();
   var events = byDay[day].slice().sort(function(a,b){ return a.startMin-b.startMin; });
   var lines = [];
+  var timer = timerLine();
+  if(timer) lines.push(timer);
   var backLine = backFromBreakLine(byDay, day, now);
   if(backLine) lines.push(backLine);
   var current = events.find(function(e){ return e.startMin<=minute && minute<e.endMin; });
@@ -2893,7 +2901,12 @@ function nextUpLines(byDay, now){
     var idea = pickedIdeaFor(key);
     var meal = state.mealPicks[key];
     lines.push('<p><b>Now:</b> Free until '+minToClock(gap.end)+' ('+lengthText(gap.end-minute)+' left)</p>');
-    if(idea) lines.push('<p class="sub">Planned: <b>'+escapeHtml(idea.name)+'</b></p>');
+    if(idea){
+      var ideaDone = state.activityDone[doneKey(day, key, ideaValue(idea))];
+      var canTime = !ideaDone && !state.timer && idea.minutes;
+      lines.push('<p class="sub">Planned: <b>'+escapeHtml(idea.name)+'</b>'+
+        (canTime ? ' <button type="button" class="pick-btn" data-timer-start="'+escapeAttr(key)+'">Start '+lengthText(idea.minutes)+' timer</button>' : '')+'</p>');
+    }
     if(meal){
       var eaten = state.mealEaten[doneKey(day, key, meal)];
       lines.push('<p class="sub">Meal: <b>'+escapeHtml(meal)+'</b> <button type="button" class="done-btn'+(eaten?' is-done':'')+
@@ -2927,6 +2940,94 @@ function nextUpLines(byDay, now){
   if(minute < SLEEP_ASK_UNTIL_MIN) lines.push(sleepCheckIn(now));
   if(shouldAskEnergy(events, minute)) lines.push(energyCheckIn(now));
   return {day:day, html:lines.join("")};
+}
+
+/* Focus timer: Start on the current gap's planned idea runs a countdown for the idea's length in Next up,
+   with Pause and Stop. It saves its end time, so it keeps going if the app is closed. When it ends, the
+   idea is marked done (filling weekly goals) and Next up says so. */
+var TIMER_TICK_MS = 1000;
+var TIMER_VIBRATE_MS = 300;
+
+function loadTimer(){
+  var saved;
+  try{ saved = JSON.parse(localStorage.getItem(TIMER_KEY)); }
+  catch(e){ saved = null; /* unreadable — no timer */ }
+  state.timer = saved && typeof saved.key==="string" && typeof saved.name==="string" && isDateText(saved.date) &&
+    (typeof saved.endsAt==="number" || typeof saved.pausedLeft==="number") ? saved : null;
+}
+function saveTimer(){
+  try{
+    if(state.timer) localStorage.setItem(TIMER_KEY, JSON.stringify(state.timer));
+    else localStorage.removeItem(TIMER_KEY);
+  }catch(e){ /* storage unavailable — the timer runs for this visit only */ }
+}
+
+function startTimer(key){
+  var idea = pickedIdeaFor(key);
+  if(!idea || !idea.minutes) return;
+  state.timer = {key:key, date:dateOfThisWeek(key.split("|")[0]), idea:ideaValue(idea), name:idea.name,
+    endsAt:Date.now() + idea.minutes*60*1000, pausedLeft:null};
+  state.timerDone = null;
+  saveTimer();
+  renderNextUp();
+}
+
+function pauseTimer(){
+  if(!state.timer || state.timer.pausedLeft!==null) return;
+  state.timer.pausedLeft = Math.max(0, state.timer.endsAt - Date.now());
+  state.timer.endsAt = null;
+  saveTimer(); renderNextUp();
+}
+function resumeTimer(){
+  if(!state.timer || state.timer.pausedLeft===null) return;
+  state.timer.endsAt = Date.now() + state.timer.pausedLeft;
+  state.timer.pausedLeft = null;
+  saveTimer(); renderNextUp();
+}
+function stopTimer(){
+  state.timer = null;
+  saveTimer(); renderNextUp();
+}
+
+function timerLeftMs(){
+  var t = state.timer;
+  return t.pausedLeft!==null ? t.pausedLeft : Math.max(0, t.endsAt - Date.now());
+}
+function countdownText(ms){
+  var total = Math.ceil(ms/1000), h = Math.floor(total/3600), m = Math.floor(total%3600/60), sec = total%60;
+  var pad = function(n){ return (n<10?"0":"")+n; };
+  return (h ? h+":"+pad(m) : m)+":"+pad(sec);
+}
+
+// Marks the timed idea done for its day, the same as tapping Mark done.
+function finishTimer(){
+  var t = state.timer;
+  state.activityDone[t.date+"|"+t.key+"|"+t.idea] = true;
+  savePickMap(ACTIVITY_DONE_KEY, state.activityDone);
+  state.timerDone = t.name;
+  state.timer = null;
+  saveTimer();
+  try{ if(navigator.vibrate) navigator.vibrate(TIMER_VIBRATE_MS); }catch(e){ /* no vibration on this device */ }
+  renderSchedule();
+}
+
+function timerLine(){
+  if(state.timer){
+    var paused = state.timer.pausedLeft!==null;
+    return '<p class="sleep-line timer-line"><b>⏱ '+escapeHtml(state.timer.name)+'</b> · '+
+      '<span data-timer-left>'+countdownText(timerLeftMs())+'</span> left'+(paused ? ' (paused)' : '')+
+      ' <button type="button" class="pick-btn" data-timer-'+(paused ? 'resume' : 'pause')+'>'+(paused ? 'Resume' : 'Pause')+'</button>'+
+      '<button type="button" class="pick-btn" data-timer-stop>Stop</button></p>';
+  }
+  return state.timerDone ? '<p class="sleep-line timer-line"><b>✓ Done:</b> '+escapeHtml(state.timerDone)+'</p>' : '';
+}
+
+// Each second: finish a timer whose time is up, or update its countdown without redrawing Next up.
+function tickTimer(){
+  if(!state.timer || state.timer.pausedLeft!==null) return;
+  if(Date.now() >= state.timer.endsAt){ finishTimer(); return; }
+  var el = document.querySelector("#nextUp [data-timer-left]");
+  if(el) el.textContent = countdownText(timerLeftMs());
 }
 
 /* Meal reminder: from 10 AM, if today's lunch window has no meal picked, Next up says so with a button
@@ -3410,7 +3511,7 @@ function startFresh(){
   state.mealPicks = {}; state.activityPicks = {}; state.weekPicks = {}; state.activityDone = {};
   state.customIdeas = {}; state.mealEaten = {}; state.exams = []; state.weekChanges = {}; state.changeFormFor = null;
   state.oneTimeEvents = []; state.oneTimeFormOpen = false; state.sleepLog = {}; state.energyLog = {};
-  state.breaks = []; state.breakFormOpen = false; state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
+  state.breaks = []; state.breakFormOpen = false; state.timer = null; state.timerDone = null; saveTimer(); state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
   state.expandedGaps = {}; state.selectedDay = null; state.customFormGap = null;
   saveCommitments();
   [PICKS_KEY, ACTIVITY_PICKS_KEY, WEEK_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY, MEAL_EATEN_KEY, WEEK_CHANGES_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, GAME_FUEL_KEY, WATER_LOG_KEY].forEach(function(key){ savePickMap(key, {}); });
@@ -4251,6 +4352,7 @@ function loadSavedPlan(){
   loadSeason();
   loadTeam();
   loadGoals();
+  loadTimer();
   // With no saved activity level, a non-athlete starts on Light instead of the athlete default.
   if(!state.onTeam && !hasSavedProfile()) state.profile.load = "rest";
   loadMealEaten();
@@ -4303,6 +4405,11 @@ function init(){
     var energyResultBtn = ev.target.closest("[data-energy-result]");
     if(energyResultBtn) setEnergyResult(energyResultBtn.dataset.energyDate, energyResultBtn.dataset.energyResult);
     if(ev.target.closest("[data-plan-ahead]")) planNextWeek();
+    var timerStartBtn = ev.target.closest("[data-timer-start]");
+    if(timerStartBtn) startTimer(timerStartBtn.dataset.timerStart);
+    if(ev.target.closest("[data-timer-pause]")) pauseTimer();
+    if(ev.target.closest("[data-timer-resume]")) resumeTimer();
+    if(ev.target.closest("[data-timer-stop]")) stopTimer();
     var mealBtn = ev.target.closest("[data-pick-meal]");
     if(mealBtn) pickMealFor(mealBtn.dataset.pickMeal);
     var waterBtn = ev.target.closest("[data-water]");
@@ -4319,6 +4426,8 @@ function init(){
   });
   // Skipped while the sleep settings are open, so a menu isn't redrawn while you use it.
   setInterval(function(){ if(!state.sleepFormOpen) renderNextUp(); }, NEXT_UP_REFRESH_MS);
+  tickTimer();
+  setInterval(tickTimer, TIMER_TICK_MS);
   document.getElementById("weekSwitch").addEventListener("click", function(ev){
     var weekBtn = ev.target.closest("[data-week-ahead]");
     if(weekBtn) setWeekAhead(weekBtn.dataset.weekAhead==="yes");
