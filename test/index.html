@@ -460,6 +460,9 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .tour-card .tour-actions{display:flex;align-items:center;gap:8px;}
 .tour-card .tour-skip{margin-right:auto;background:none;border:none;padding:4px 0;font:inherit;font-size:14px;font-weight:700;color:var(--ink-soft);text-decoration:underline;cursor:pointer;}
 .tour-card .btn{font-size:16px;padding:6px 14px 4px;}
+/* Non-athlete mode hides the athlete-only parts of Recap. */
+body.no-team .team-only{display:none;}
+.team-card .repeat-switch button{font-size:14px;padding:6px 12px;}
 /* Room below the page while the tour is open, so any outlined part can scroll above the card. */
 body.tour-open{padding-bottom:60vh;}
 .tour-target{outline:4px solid var(--orange) !important;outline-offset:4px;}
@@ -762,6 +765,7 @@ footer.foot{
     <h2 class="section-title">Add a commitment</h2>
     <p class="section-sub">Repeats weekly on the days you pick.</p>
 
+    <div class="start-fresh team-card" id="teamCard" role="region" aria-label="On a team"></div>
     <div class="start-fresh" id="startFresh" role="region" aria-label="Start fresh" aria-live="polite"></div>
     <div class="start-fresh move-plan" id="movePlan" role="region" aria-label="Move your plan" aria-live="polite"></div>
 
@@ -937,16 +941,16 @@ footer.foot{
     <p class="section-sub">This week so far: your plans, check-ins and hours, plus how last week went. Picks come from the day panel on Schedule and from Fuel.</p>
     <div id="recapBreak"></div>
     <div class="recap-stats" id="recapStats"></div>
-    <h3 class="recap-heading">NCAA hours</h3>
-    <div id="recapHours"></div>
+    <h3 class="recap-heading team-only">NCAA hours</h3>
+    <div id="recapHours" class="team-only"></div>
     <h3 class="recap-heading">Follow-through</h3>
     <div id="recapFollow"></div>
     <h3 class="recap-heading">Exam prep</h3>
     <div id="recapExams"></div>
     <h3 class="recap-heading">Sleep</h3>
     <div id="recapSleep"></div>
-    <h3 class="recap-heading">Game fuel</h3>
-    <div id="recapGameFuel"></div>
+    <h3 class="recap-heading team-only">Game fuel</h3>
+    <div id="recapGameFuel" class="team-only"></div>
     <h3 class="recap-heading">Suggestions</h3>
     <ul class="recap-tips" id="recapTips"></ul>
     <h3 class="recap-heading">Day by day</h3>
@@ -982,6 +986,7 @@ footer.foot{
       <h4>Add</h4>
       <ul>
         <li>Your weekly commitments, and exams and deadlines.</li>
+        <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
         <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app.</li>
       </ul>
       <h4>Fuel</h4>
@@ -1115,6 +1120,7 @@ var ACTIVITY_PICKS_KEY = STORAGE_PREFIX + "illini-playbook-activity-picks-v1";
 var ACTIVITY_DONE_KEY = STORAGE_PREFIX + "illini-playbook-activity-done-v1";
 var CUSTOM_IDEAS_KEY = STORAGE_PREFIX + "illini-playbook-custom-ideas-v1";
 var SEASON_KEY = STORAGE_PREFIX + "illini-playbook-season-v1";
+var TEAM_KEY = STORAGE_PREFIX + "illini-playbook-team-v1";
 var TOUR_SEEN_KEY = STORAGE_PREFIX + "illini-playbook-tour-seen-v1";
 var MEAL_EATEN_KEY = STORAGE_PREFIX + "illini-playbook-meal-eaten-v1";
 var EXAMS_KEY = STORAGE_PREFIX + "illini-playbook-exams-v1";
@@ -1179,6 +1185,7 @@ var state = {
   breaks: [],           // {id, name, from, to}: date ranges when classes and study hall pause
   breakFormOpen: false, // whether the Breaks card's "Add break" form is showing
   weekAhead: false,     // true while Schedule shows next week (view only)
+  onTeam: true,         // false in non-athlete mode: no NCAA hours or game fuel in Recap, Move ideas instead of recovery
   grocery: {own:[], checked:{}}, // own: item names typed in; checked: "monday date|item" -> true
   gameFuelDone: {},     // "date|step" (meal, water, snack, refill) -> true for game-day fuel steps checked off
   waterLog: {},         // date -> 16 oz bottles drunk that day
@@ -1596,12 +1603,17 @@ function todayName(){ return DAYS[(new Date().getDay()+6)%7]; }
    window) and come first there; "notAfter" ideas never show right after training. */
 var ACTIVITY_IDEAS = [
   {name:"Hydrate and snack", minutes:10, group:"recover"},
-  {name:"Foam roll and stretch", minutes:15, group:"recover"},
-  {name:"Ice bath / treatment", minutes:20, group:"recover", when:"after"},
-  {name:"Mobility session", minutes:30, group:"recover"},
-  {name:"Email a professor about travel", minutes:15, group:"study"},
+  {name:"Foam roll and stretch", minutes:15, group:"recover", team:true},
+  {name:"Ice bath / treatment", minutes:20, group:"recover", when:"after", team:true},
+  {name:"Mobility session", minutes:30, group:"recover", team:true},
+  // Move ideas take recovery's place in non-athlete mode.
+  {name:"Stretch break", minutes:10, group:"recover", team:false},
+  {name:"Walk across campus", minutes:15, group:"recover", team:false},
+  {name:"Bike or jog", minutes:30, group:"recover", team:false},
+  {name:"Workout at the ARC or CRCE", minutes:60, group:"recover", team:false},
+  {name:"Email a professor about travel", minutes:15, group:"study", team:true},
   {name:"Review flashcards", minutes:20, group:"study"},
-  {name:"Review game film", minutes:30, group:"study"},
+  {name:"Review game film", minutes:30, group:"study", team:true},
   {name:"Update your r\u00e9sum\u00e9", minutes:45, group:"study", career:true},
   {name:"Study hall hours", minutes:60, group:"study"},
   {name:"Career fair prep", minutes:90, group:"study", career:true},
@@ -1624,13 +1636,17 @@ var IDEA_GROUPS = ["recover", "study", "rest"];
 // Ideas only offered on break days or around travel, never in the usual per-group picks.
 var ONLY_WHEN = ["break", "beforeTravel", "afterTravel"];
 var IDEA_GROUP_NAMES = {recover:"Recover", study:"Study", rest:"Rest"};
+// In non-athlete mode the recover group is shown as Move.
+function groupName(group){ return group==="recover" && !state.onTeam ? "Move" : IDEA_GROUP_NAMES[group]; }
+// Ideas marked team:true are athlete-only and team:false are non-athlete only; the rest suit anyone.
+function fitsMode(idea){ return idea.team===undefined || idea.team===state.onTeam; }
 
 // For each group, the best idea that fits the gap: after training, recovery-only ideas first; otherwise the longest.
 function ideasFor(gapMinutes, gapKind){
   var afterTraining = gapKind==="rec";
   return IDEA_GROUPS.map(function(group){
     return ACTIVITY_IDEAS.filter(function(idea){
-      if(idea.group!==group || idea.minutes > gapMinutes) return false;
+      if(idea.group!==group || idea.minutes > gapMinutes || !fitsMode(idea)) return false;
       if(idea.when==="after") return afterTraining;
       if(idea.when==="notAfter") return !afterTraining;
       return ONLY_WHEN.indexOf(idea.when) < 0;
@@ -1860,6 +1876,34 @@ function countableWeek(){
     daysOff: days.filter(function(d){ return d.minutes===0; }).map(function(d){ return d.day; })};
 }
 
+/* Non-athlete mode: a switch on the Add tab. Off a team, Recap hides NCAA hours and game fuel,
+   and gaps offer Move ideas (a walk, the gym) where athletes get recovery ones. */
+function loadTeam(){
+  state.onTeam = true;
+  try{ if(localStorage.getItem(TEAM_KEY)==="no") state.onTeam = false; }
+  catch(e){ /* storage unavailable \u2014 show the athlete version */ }
+  document.body.classList.toggle("no-team", !state.onTeam);
+}
+
+function setOnTeam(onTeam){
+  state.onTeam = onTeam;
+  try{ localStorage.setItem(TEAM_KEY, onTeam ? "yes" : "no"); }
+  catch(e){ /* storage unavailable \u2014 the choice still holds for this session */ }
+  document.body.classList.toggle("no-team", !onTeam);
+  renderTeamCard();
+  renderSchedule();
+  renderRecap();
+}
+
+function renderTeamCard(){
+  document.getElementById("teamCard").innerHTML =
+    '<p><b>Are you on a UIUC team?</b> Off a team, Recap leaves out NCAA hours and game fuel, and free gaps suggest ways to move (a walk, the gym) instead of recovery.</p>'+
+    '<span class="repeat-switch" role="group" aria-label="On a team">'+
+      '<button type="button" data-team="yes" aria-pressed="'+state.onTeam+'">On a team</button>'+
+      '<button type="button" data-team="no" aria-pressed="'+!state.onTeam+'">Not on a team</button>'+
+    '</span>';
+}
+
 function loadSeason(){
   state.season = "in";
   try{ if(localStorage.getItem(SEASON_KEY)==="out") state.season = "out"; }
@@ -2002,7 +2046,7 @@ function customForm(key, gapMinutes){
     '<label>What will you do?<input type="text" data-custom-name maxlength="'+MAX_CUSTOM_NAME+'" value="'+escapeAttr(current.name)+'" placeholder="CS 124 MP, call home"></label>'+
     '<label>How long?<span class="custom-minutes"><input type="number" data-custom-minutes inputmode="numeric" min="'+MIN_CUSTOM_MINUTES+'" max="'+gapMinutes+'" step="1" value="'+current.minutes+'"> min</span></label>'+
     '<fieldset><legend>Counts as</legend>'+IDEA_GROUPS.map(function(group){
-      return '<label class="custom-group"><input type="radio" name="custom-group" data-custom-group value="'+group+'"'+(current.group===group?' checked':'')+'> '+IDEA_GROUP_NAMES[group]+'</label>';
+      return '<label class="custom-group"><input type="radio" name="custom-group" data-custom-group value="'+group+'"'+(current.group===group?' checked':'')+'> '+groupName(group)+'</label>';
     }).join("")+'</fieldset>'+
     '<p class="custom-error" role="alert"></p>'+
     '<div class="custom-actions"><button type="button" class="btn" data-custom-save>Save</button>'+
@@ -2169,7 +2213,8 @@ function lastWeekTips(last){
   var worst = IDEA_GROUPS.filter(function(g){ return last.groups[g].planned > last.groups[g].done; })
     .sort(function(a,b){ return last.groups[a].done/last.groups[a].planned - last.groups[b].done/last.groups[b].planned; })[0];
   var day = mostMissedDay(last.missedDays[worst]);
-  return tips.concat([{day:day, text:FOLLOW_GROUP_WORDS[worst]+" done "+last.groups[worst].done+" of "+last.groups[worst].planned+
+  var words = worst==="recover" && !state.onTeam ? "Movement" : FOLLOW_GROUP_WORDS[worst];
+  return tips.concat([{day:day, text:words+" done "+last.groups[worst].done+" of "+last.groups[worst].planned+
     " last week; most missed on "+DAY_FULL[day]}]);
 }
 
@@ -2178,7 +2223,7 @@ function renderFollowThrough(last, now){
     var counts = part==="meals" ? week.meals : part ? week.groups[part] : week;
     return counts.planned ? counts.done+" of "+counts.planned : "\u2014";
   };
-  var rows = [{label:"Plans done", part:null}].concat(IDEA_GROUPS.map(function(g){ return {label:IDEA_GROUP_NAMES[g], part:g}; }))
+  var rows = [{label:"Plans done", part:null}].concat(IDEA_GROUPS.map(function(g){ return {label:groupName(g), part:g}; }))
     .concat([{label:"Meals eaten", part:"meals"}]);
   document.getElementById("recapFollow").innerHTML =
     '<div class="grid-scroll"><table class="recap-table"><thead><tr><th></th>'+
@@ -2240,7 +2285,7 @@ function hourLimitTips(week){
 }
 
 function recapSuggestions(summary, last, week){
-  var tips = hourLimitTips(week).concat(followThroughTips(last));
+  var tips = (state.onTeam ? hourLimitTips(week) : []).concat(followThroughTips(last));
   var byBusy = summary.days.slice().sort(function(a,b){ return b.busyMin-a.busyMin; });
   var byOpen = summary.days.filter(function(d){ return d.longestOpen; })
     .sort(function(a,b){ return (b.gaps-b.planned)-(a.gaps-a.planned) || b.freeMin-a.freeMin; });
@@ -2252,10 +2297,10 @@ function recapSuggestions(summary, last, week){
       " open; most on "+DAY_FULL[most.day]+" ("+(most.gaps-most.planned)+")"});
   }
   if(busiest.busyMin>0 && busiest.recover===0 && busiest.gaps>0){
-    tips.push({day:busiest.day, text:"No recovery on "+DAY_FULL[busiest.day]+", your busiest day"});
+    tips.push({day:busiest.day, text:(state.onTeam ? "No recovery on " : "No movement on ")+DAY_FULL[busiest.day]+", your busiest day"});
   }
   if(summary.groupMinutes.rest===0 && byOpen.length){
-    tips.push({day:byOpen[0].day, text:"No rest yet; try a 20-min nap before practice"});
+    tips.push({day:byOpen[0].day, text:"No rest yet; try a 20-min nap "+(state.onTeam ? "before practice" : "in the afternoon")});
   }
   if(summary.groupMinutes.study===0){
     var roomiest = summary.days.filter(function(d){ return d.longestOpen; })
@@ -2267,7 +2312,7 @@ function recapSuggestions(summary, last, week){
     }
   }
   if(tips.length===0){
-    tips.push({day:null, good:true, text:"Every gap planned, with recovery, study and rest"});
+    tips.push({day:null, good:true, text:"Every gap planned, with "+(state.onTeam ? "recovery" : "movement")+", study and rest"});
   }
   return tips.slice(0, 4);
 }
@@ -2278,7 +2323,7 @@ function renderRecap(){
   document.getElementById("recapStats").innerHTML =
     '<div class="recap-stat"><div class="label">Gaps planned</div><div class="value">'+summary.planned+' of '+summary.gaps+'</div>'+
       '<div class="detail">'+(summary.gaps-summary.planned)+' still open</div></div>'+
-    '<div class="recap-stat"><div class="label">Recover \u00b7 Study \u00b7 Rest</div><div class="value">'+
+    '<div class="recap-stat"><div class="label">'+groupName("recover")+' \u00b7 Study \u00b7 Rest</div><div class="value">'+
       hoursText(gm.recover)+' \u00b7 '+hoursText(gm.study)+' \u00b7 '+hoursText(gm.rest)+'</div>'+
       '<div class="detail">from ideas you picked</div></div>'+
     '<div class="recap-stat"><div class="label">Busy vs free</div><div class="value">'+Math.round(summary.busyMin/60)+'h \u00b7 '+Math.round(summary.freeMin/60)+'h</div>'+
@@ -2298,9 +2343,9 @@ function renderRecap(){
   }).join("");
 
   document.getElementById("recapTable").innerHTML =
-    '<thead><tr><th>Day</th><th>Busy</th><th>NCAA</th><th>Free</th><th>Gaps planned</th></tr></thead><tbody>'+
+    '<thead><tr><th>Day</th><th>Busy</th><th class="team-only">NCAA</th><th>Free</th><th>Gaps planned</th></tr></thead><tbody>'+
     summary.days.map(function(d, i){
-      return '<tr><td><b>'+d.day+'</b></td><td>'+hoursText(d.busyMin)+'</td><td>'+hoursText(week.days[i].minutes)+'</td><td>'+hoursText(d.freeMin)+'</td><td>'+d.planned+' of '+d.gaps+'</td></tr>';
+      return '<tr><td><b>'+d.day+'</b></td><td>'+hoursText(d.busyMin)+'</td><td class="team-only">'+hoursText(week.days[i].minutes)+'</td><td>'+hoursText(d.freeMin)+'</td><td>'+d.planned+' of '+d.gaps+'</td></tr>';
     }).join("")+'</tbody>';
 }
 
@@ -3218,7 +3263,7 @@ var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
   return [STORAGE_KEY, PROFILE_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
-    SEASON_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
+    SEASON_KEY, TEAM_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
 
@@ -3298,7 +3343,7 @@ function usePastedPlan(){
   state.oneTimeFormOpen = false; state.breakFormOpen = false;
   movePlan = {mode:"done", commitments:movePlan.commitments, exams:movePlan.exams};
   startFreshMessage = {text:"", count:-1};
-  renderCommitList(); renderExamList(); renderBreaks(); renderProfileInputs(); renderSchedule(); renderMovePlan();
+  renderCommitList(); renderExamList(); renderBreaks(); renderTeamCard(); renderProfileInputs(); renderSchedule(); renderMovePlan();
 }
 
 function renderMovePlan(){
@@ -3974,6 +4019,7 @@ function loadSavedPlan(){
   loadActivityDone();
   loadCustomIdeas();
   loadSeason();
+  loadTeam();
   loadMealEaten();
   loadExams();
   loadWeekChanges();
@@ -3995,6 +4041,7 @@ function init(){
   renderCommitList();
   renderExamList();
   renderBreaks();
+  renderTeamCard();
   renderMovePlan();
   renderDirectory();
   buildFuelDaySelector();
@@ -4115,6 +4162,10 @@ function init(){
   });
   document.getElementById("grocery").addEventListener("keydown", function(ev){
     if(ev.key==="Enter" && ev.target.closest("[data-grocery-new]")){ ev.preventDefault(); addGroceryItem(); }
+  });
+  document.getElementById("teamCard").addEventListener("click", function(ev){
+    var teamBtn = ev.target.closest("[data-team]");
+    if(teamBtn) setOnTeam(teamBtn.dataset.team==="yes");
   });
   document.getElementById("breaks").addEventListener("click", function(ev){
     if(ev.target.closest("[data-break-open]")){
