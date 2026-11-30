@@ -1368,7 +1368,7 @@ function saveOneTimeEvents(){
 function oneTimeForm(){
   return '<div class="change-form one-time-form">'+
     '<label class="full">What is it?<input type="text" data-one-time-title maxlength="'+MAX_ONE_TIME_TITLE+'" placeholder="Tutoring, team meeting"></label>'+
-    '<label class="full">Type<select data-one-time-type>'+Object.keys(TYPE_META).map(function(type){
+    '<label class="full">Type<select data-one-time-type>'+offeredTypes().map(function(type){
       return '<option value="'+type+'"'+(type==="other"?' selected':'')+'>'+TYPE_META[type].label+'</option>';
     }).join("")+'</select></label>'+
     '<div class="change-times">'+
@@ -1914,8 +1914,11 @@ function setOnTeam(onTeam){
   document.body.classList.toggle("no-team", !onTeam);
   renderTeamCard();
   renderLoadLabels();
+  renderTypeOptions();
+  renderTagFilter();
   renderSchedule();
   renderRecap();
+  renderDirectory();
 }
 
 function renderTeamCard(){
@@ -3393,7 +3396,7 @@ function usePastedPlan(){
   loadSavedPlan();
   state.selectedDay = null; state.changeFormFor = null; state.customFormGap = null; state.expandedGaps = {};
   state.oneTimeFormOpen = false; state.breakFormOpen = false;
-  renderLoadLabels();
+  renderLoadLabels(); renderTypeOptions(); renderTagFilter();
   movePlan = {mode:"done", commitments:movePlan.commitments, exams:movePlan.exams};
   startFreshMessage = {text:"", count:-1};
   renderCommitList(); renderExamList(); renderBreaks(); renderTeamCard(); renderProfileInputs(); renderSchedule(); renderMovePlan();
@@ -3472,6 +3475,7 @@ document.getElementById("commitList").addEventListener("click", function(e){
     if(!c) return;
     state.editingId = c.id;
     document.getElementById("f-title").value = c.title;
+    renderTypeOptions(c.type);
     document.getElementById("f-type").value = c.type;
     document.getElementById("f-start").value = c.start;
     document.getElementById("f-end").value = c.end;
@@ -3494,6 +3498,7 @@ document.getElementById("cancelEdit").addEventListener("click", function(){
 function resetForm(){
   state.editingId = null;
   document.getElementById("commitForm").reset();
+  renderTypeOptions();
   document.querySelectorAll("#dayPick input").forEach(function(inp){ inp.checked=false; });
   document.getElementById("submitBtn").textContent = "Add to board";
   document.getElementById("cancelEdit").style.display = "none";
@@ -3843,7 +3848,7 @@ function renderFuel(){
       return '<div class="food-card'+(isPicked?' picked':'')+'">'+(isNew ? '<span class="new-pick">New</span>' : '')+'<p class="name">'+escapeHtml(it.name)+'</p>'+
         '<p class="from">'+escapeHtml(it.hall)+' \u00b7 '+escapeHtml(it.station)+'</p>'+
         '<div class="macro-row"><span class="macro">'+it.cal+' cal</span><span class="macro">'+it.protein+'g pro</span><span class="macro">'+it.carbs+'g carb</span><span class="macro">'+it.fat+'g fat</span></div>'+
-        '<div class="food-tags">'+it.tags.map(function(t){return '<span>'+t+'</span>';}).join("")+'</div>'+
+        '<div class="food-tags">'+shownTags(it.tags).map(function(t){return '<span>'+t+'</span>';}).join("")+'</div>'+
         '<button type="button" class="pick-btn'+(isPicked?' is-picked':'')+'" data-pick="'+escapeAttr(key)+'" data-food="'+escapeAttr(it.name)+'" aria-pressed="'+isPicked+'">'+
           (isPicked ? 'Picked \u2713 (tap to undo)' : 'Pick this')+'</button>'+
         '</div>';
@@ -3914,6 +3919,44 @@ function updateProfile(weight, load){
   renderCalc();
   renderFuel();
   renderInfo();
+}
+
+/* Finishing non-athlete mode: athlete food tags, athlete commitment types and the matching Dining
+   filters are left out, so a class-only week shows no athlete wording. */
+var ATHLETE_FOOD_TAGS = ["recovery", "pre-workout"];
+var ATHLETE_TYPES = ["practice", "lift", "game", "film", "treatment"];
+
+function shownTags(tags){
+  return state.onTeam ? tags : tags.filter(function(t){ return ATHLETE_FOOD_TAGS.indexOf(t) < 0; });
+}
+
+// Types offered in a Type menu; keep is a type to include anyway (the one being edited).
+function offeredTypes(keep){
+  return Object.keys(TYPE_META).filter(function(type){
+    return state.onTeam || ATHLETE_TYPES.indexOf(type) < 0 || type===keep;
+  });
+}
+
+// Rebuilds the Add form's Type menu. Off a team it starts on Class instead of Practice.
+function renderTypeOptions(keep){
+  var select = document.getElementById("f-type");
+  var current = keep || select.value;
+  var first = state.onTeam ? "practice" : "class";
+  select.innerHTML = offeredTypes(keep).map(function(type){
+    return '<option value="'+type+'"'+(type===first ? ' selected' : '')+'>'+TYPE_META[type].label+'</option>';
+  }).join("");
+  if(offeredTypes(keep).indexOf(current) >= 0) select.value = current;
+}
+
+var DINING_TAG_FILTERS = [["high-protein", "High protein"], ["pre-workout", "Pre-workout"], ["recovery", "Recovery"],
+  ["vegetarian", "Vegetarian"], ["vegan", "Vegan"], ["gluten-free", "Gluten-free"]];
+
+function renderTagFilter(){
+  var select = document.getElementById("filterTag");
+  var current = select.value;
+  var shown = DINING_TAG_FILTERS.filter(function(f){ return state.onTeam || ATHLETE_FOOD_TAGS.indexOf(f[0]) < 0; });
+  select.innerHTML = '<option value="all">Any tag</option>'+shown.map(function(f){ return '<option value="'+f[0]+'">'+f[1]+'</option>'; }).join("");
+  select.value = shown.some(function(f){ return f[0]===current; }) ? current : "all";
 }
 
 /* In non-athlete mode the training load reads as how active the day is; the meal math is the same. */
@@ -3997,7 +4040,7 @@ function renderDirectory(){
       html += '<div class="food-card"><p class="name">'+escapeHtml(it.name)+'</p>'+
         '<p class="from">'+escapeHtml(it.station)+' \u00b7 '+capitalize(it.meal)+'</p>'+
         '<div class="macro-row"><span class="macro">'+it.cal+' cal</span><span class="macro">'+it.protein+'g pro</span><span class="macro">'+it.carbs+'g carb</span><span class="macro">'+it.fat+'g fat</span></div>'+
-        '<div class="food-tags">'+it.tags.map(function(t){return '<span>'+t+'</span>';}).join("")+'</div>'+
+        '<div class="food-tags">'+shownTags(it.tags).map(function(t){return '<span>'+t+'</span>';}).join("")+'</div>'+
         '</div>';
     });
     html += '</div></details>';
@@ -4117,6 +4160,8 @@ function init(){
   renderBreaks();
   renderTeamCard();
   renderLoadLabels();
+  renderTypeOptions();
+  renderTagFilter();
   renderMovePlan();
   renderDirectory();
   buildFuelDaySelector();
