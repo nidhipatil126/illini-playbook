@@ -183,6 +183,8 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .day-exams li{font-size:14px;font-weight:700;color:var(--turf);padding:2px 0;}
 .study-first-note{margin:0 0 10px;font-size:13px;color:var(--ink-soft);}
 #examForm .form-grid{align-items:end;}
+#examForm .repeat-weekly{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:normal;font-size:14.5px;font-weight:600;color:var(--ink);}
+#examForm .repeat-weekly input{width:18px;height:18px;}
 .snap-day.selected{
   border:3px solid var(--orange);
   background:color-mix(in srgb, var(--orange) 22%, var(--day-tile, var(--surface)));
@@ -853,6 +855,9 @@ footer.foot{
             <label><input type="radio" name="exam-kind" value="due"> Due</label>
           </div>
         </div>
+        <div class="full">
+          <label class="repeat-weekly"><input type="checkbox" id="exam-weekly"> Repeats every week (like weekly homework)</label>
+        </div>
       </div>
       <div style="margin-top:18px;display:flex;gap:10px;align-items:center;">
         <button type="submit" class="btn" id="examAddBtn">Add</button>
@@ -985,7 +990,7 @@ footer.foot{
         <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist, the gap before it lists packing first, and the gap after it lists a real meal first.</li>
         <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and Grow (career) ideas first, and the wake-up is 9 AM unless something starts earlier. On the last day, Next up says classes start tomorrow.</li>
         <li><b>Next week</b> (switch above the day tiles) shows next week’s days with its busiest day, earliest start, exams, breaks and travel. It’s a look only; pick ideas once the week starts.</li>
-        <li>Gaps between 1 and 4 PM list pick-me-ups first for the afternoon energy dip. From 3 days before an exam or deadline, study ideas come first.</li>
+        <li>Gaps between 1 and 4 PM list pick-me-ups first for the afternoon energy dip. From 3 days before an exam or deadline (1 day before a weekly one), study ideas come first.</li>
       </ul>
       <h4>Next up (top of Schedule)</h4>
       <ul>
@@ -997,7 +1002,7 @@ footer.foot{
       </ul>
       <h4>Add</h4>
       <ul>
-        <li>Your weekly commitments, and exams and deadlines.</li>
+        <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> for homework that's due every week.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
         <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app.</li>
       </ul>
@@ -1792,7 +1797,16 @@ function saveExams(){
 }
 function isDateText(text){ return typeof text==="string" && /^\d{4}-\d{2}-\d{2}$/.test(text) && !isNaN(dateFromText(text)); }
 function dateFromText(text){ var p = text.split("-"); return new Date(+p[0], +p[1]-1, +p[2]).getTime(); }
-function examsOn(dateText){ return state.exams.filter(function(x){ return x.date===dateText; }); }
+/* Weekly due dates: an exam or deadline with weekly:true repeats every 7 days from its date. Study ideas
+   come first on the day it's due and WEEKLY_STUDY_DAYS_BEFORE days before (exams keep STUDY_FIRST_DAYS_BEFORE). */
+var WEEKLY_STUDY_DAYS_BEFORE = 1;
+
+// Days from dateText to the exam's next date on or after it (negative if a one-time exam has passed).
+function daysUntilDue(x, dateText){
+  var days = Math.round((dateFromText(x.date) - dateFromText(dateText))/DAY_MS);
+  return x.weekly && days < 0 ? ((days % 7) + 7) % 7 : days;
+}
+function examsOn(dateText){ return state.exams.filter(function(x){ return daysUntilDue(x, dateText)===0; }); }
 
 // An Exam tag wins over a Due tag when a day has both.
 function examTag(exams){
@@ -1816,9 +1830,8 @@ var EXAM_STUDY_MIN = 60;
 
 // Exams whose study window includes this date, nearest first.
 function examsInWindow(dateText){
-  var from = dateFromText(dateText);
-  return state.exams.map(function(x){ return {exam:x, days:Math.round((dateFromText(x.date)-from)/DAY_MS)}; })
-    .filter(function(x){ return x.days>=0 && x.days<=STUDY_FIRST_DAYS_BEFORE; })
+  return state.exams.map(function(x){ return {exam:x, days:daysUntilDue(x, dateText)}; })
+    .filter(function(x){ return x.days>=0 && x.days<=(x.exam.weekly ? WEEKLY_STUDY_DAYS_BEFORE : STUDY_FIRST_DAYS_BEFORE); })
     .sort(function(a,b){ return a.days-b.days; });
 }
 
@@ -1832,7 +1845,7 @@ function examStudyIdea(key, examId, weeksBack){
   var dateText = dateOfThisWeek(key.split("|")[0], weeksBack);
   var match = examsInWindow(dateText).find(function(x){ return x.exam.id===examId; });
   if(!match) return null;
-  return {value:EXAM_STUDY_PREFIX+examId, examId:examId, name:"Study for "+match.exam.name,
+  return {value:EXAM_STUDY_PREFIX+examId, examId:examId, name:(match.exam.weekly ? "Work on " : "Study for ")+match.exam.name,
     minutes:Math.min(EXAM_STUDY_MIN, gapMinutesFromKey(key)), group:"study"};
 }
 
@@ -1846,13 +1859,14 @@ function renderExamList(){
   var el = document.getElementById("examList");
   // From this Monday on, so this week's earlier exams still match their day tags.
   var weekStart = dateOfThisWeek("Mon");
-  var upcoming = state.exams.filter(function(x){ return x.date>=weekStart; })
+  var upcoming = state.exams.filter(function(x){ return x.weekly || x.date>=weekStart; })
     .sort(function(a,b){ return a.date<b.date ? -1 : a.date>b.date ? 1 : 0; });
   if(!upcoming.length){ el.innerHTML = '<p class="empty-note">No upcoming exams or deadlines.</p>'; return; }
   el.innerHTML = upcoming.map(function(x){
     return '<div class="commit-row">'+
       '<div class="swatch" style="background:var(--turf);"></div>'+
-      '<div class="info"><b>'+escapeHtml(x.name)+'</b><div class="meta">'+EXAM_KINDS[x.kind]+' \u00b7 '+shortDate(x.date)+'</div></div>'+
+      '<div class="info"><b>'+escapeHtml(x.name)+'</b><div class="meta">'+EXAM_KINDS[x.kind]+' \u00b7 '+
+        (x.weekly ? 'every '+DAY_FULL[DAYS[(new Date(dateFromText(x.date)).getDay()+6)%7]] : shortDate(x.date))+'</div></div>'+
       '<div class="actions"><button class="icon" data-exam-del="'+escapeAttr(x.id)+'" style="color:var(--danger);">Remove</button></div>'+
       '</div>';
   }).join("");
@@ -1863,16 +1877,20 @@ function addExam(form){
   var name = document.getElementById("exam-name").value.trim();
   var date = document.getElementById("exam-date").value;
   var kind = form.querySelector('input[name="exam-kind"]:checked').value;
+  var weekly = document.getElementById("exam-weekly").checked;
   msg.style.color = "var(--danger)";
   if(!name){ msg.textContent = "Give it a name."; return; }
   if(name.length > MAX_EXAM_NAME){ msg.textContent = "Keep the name under "+MAX_EXAM_NAME+" characters."; return; }
   if(!isDateText(date)){ msg.textContent = "Pick a date."; return; }
-  state.exams.push({id:"exam"+Date.now(), name:name, date:date, kind:kind});
+  var exam = {id:"exam"+Date.now(), name:name, date:date, kind:kind};
+  if(weekly) exam.weekly = true;
+  state.exams.push(exam);
   saveExams();
   document.getElementById("exam-name").value = "";
   document.getElementById("exam-date").value = "";
+  document.getElementById("exam-weekly").checked = false;
   msg.style.color = "var(--turf)";
-  msg.textContent = "Added "+name+" ("+shortDate(date)+").";
+  msg.textContent = "Added "+name+" ("+(weekly ? "every "+DAY_FULL[DAYS[(new Date(dateFromText(date)).getDay()+6)%7]] : shortDate(date))+").";
   renderExamList();
   renderSchedule();
 }
@@ -2298,7 +2316,7 @@ function examPrep(){
     return DAYS.some(function(d){ return examsInWindow(dateOfThisWeek(d)).some(function(w){ return w.exam.id===x.id; }); });
   }).sort(function(a,b){ return a.date<b.date ? -1 : a.date>b.date ? 1 : 0; }).map(function(x){
     var row = rows[x.id] || {planned:0, done:0};
-    return {exam:x, planned:row.planned, done:row.done, thisWeek: x.date>=weekStart && x.date<=weekEnd};
+    return {exam:x, planned:row.planned, done:row.done, thisWeek: x.weekly || (x.date>=weekStart && x.date<=weekEnd)};
   });
 }
 
@@ -3448,9 +3466,10 @@ function weekAheadLines(byDay){
       ' \u2014 wake by '+clockAt(plan.wakeMin));
   }
   var from = dateOfThisWeek("Mon", -1), to = dateOfThisWeek("Sun", -1);
-  state.exams.filter(function(x){ return x.date >= from && x.date <= to; })
-    .sort(function(a,b){ return a.date<b.date ? -1 : a.date>b.date ? 1 : 0; })
-    .forEach(function(x){ lines.push('<b>'+EXAM_KINDS[x.kind]+':</b> '+escapeHtml(x.name)+' \u00b7 '+shortDate(x.date)); });
+  DAYS.forEach(function(d){
+    var date = dateOfThisWeek(d, -1);
+    examsOn(date).forEach(function(x){ lines.push('<b>'+EXAM_KINDS[x.kind]+':</b> '+escapeHtml(x.name)+' \u00b7 '+shortDate(date)); });
+  });
   state.breaks.filter(function(b){ return b.from <= to && b.to >= from; }).forEach(function(b){
     lines.push('<b>Break:</b> '+escapeHtml(b.name)+' \u00b7 '+breakRangeText(b));
   });
