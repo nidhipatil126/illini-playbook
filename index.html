@@ -679,6 +679,11 @@ details.acc .acc-body{padding:14px 16px;}
 .sleep-dots .dot.half{background:#E5B53A;border-color:#E5B53A;}
 .water-done{font-size:13px;font-weight:800;color:var(--turf);}
 .timer-line{padding:6px 8px;border-left:4px solid var(--turf);background:var(--surface-2);}
+.tonight{margin:6px 0 8px;padding:6px 10px;border-left:4px solid var(--navy);background:var(--surface-2);}
+.tonight p{margin:0 0 4px;}
+.tonight ul{margin:0 0 6px;padding:0 0 0 18px;font-size:14px;}
+.tonight li{margin:2px 0;}
+.tonight .sub{margin:0;}
 .timer-line [data-timer-left]{font-variant-numeric:tabular-nums;font-weight:800;}
 .timer-line .pick-btn + .pick-btn{margin-left:6px;}
 .water-line.is-behind{border-left:4px solid var(--orange);padding-left:8px;}
@@ -2949,10 +2954,14 @@ function nextUpLines(byDay, now){
     var tomorrow = DAYS[(DAYS.indexOf(day)+1)%7];
     var first = eventsOn(tomorrow, byDay, day==="Sun")[0];
     // During the day's last commitment it isn't done yet, so it says so instead.
-    lines.push('<p><b>'+(current ? 'Last one today.' : events.length ? 'Done for today.' : 'Nothing scheduled today.')+'</b> '+(first
-      ? 'Tomorrow starts with '+escapeHtml(first.ref.title)+' at '+minToClock(first.startMin)+'.'
-      : 'Tomorrow is free.')+'</p>');
+    // From 8 PM tonight's preview below says what tomorrow starts with, so this line doesn't repeat it.
+    var previewing = minute >= TONIGHT_FROM_MIN;
+    lines.push('<p><b>'+(current ? 'Last one today.' : events.length ? 'Done for today.' : 'Nothing scheduled today.')+'</b>'+
+      (previewing ? '' : ' '+(first
+        ? 'Tomorrow starts with '+escapeHtml(first.ref.title)+' at '+minToClock(first.startMin)+'.'
+        : 'Tomorrow is free.'))+'</p>');
   }
+  if(minute >= TONIGHT_FROM_MIN) lines.push(tonightPreview(byDay, day, now));
   if(day==="Sun" && minute >= PLAN_NUDGE_FROM_MIN) lines.push(planNextWeekLine());
   if(minute >= SLEEP_REMINDER_FROM_MIN) lines.push(sleepLine(byDay, day, minute));
   if(minute < SLEEP_ASK_UNTIL_MIN) lines.push(sleepCheckIn(now));
@@ -3046,6 +3055,32 @@ function tickTimer(){
   if(Date.now() >= state.timer.endsAt){ finishTimer(); return; }
   var el = document.querySelector("#nextUp [data-timer-left]");
   if(el) el.textContent = countdownText(timerLeftMs());
+}
+
+/* Tonight's plan: from 8 PM, Next up previews tomorrow: its first commitment, anything due, and its
+   longest gap with what's planned there, plus a button that opens tomorrow's day panel. */
+var TONIGHT_FROM_MIN = 20*60;
+
+function tonightPreview(byDay, day, now){
+  var tomorrow = DAYS[(DAYS.indexOf(day)+1)%7];
+  var nextWeek = day==="Sun";
+  var events = eventsOn(tomorrow, byDay, nextWeek);
+  var date = dateTextOf(new Date(now.getFullYear(), now.getMonth(), now.getDate()+1));
+  var rows = [];
+  var first = events[0];
+  rows.push(first
+    ? '<b>First:</b> '+escapeHtml(first.ref.title)+' '+minToClock(first.startMin)+(first.ref.loc ? ' · '+escapeHtml(first.ref.loc) : '')
+    : '<b>Nothing scheduled</b>');
+  examsOn(date).forEach(function(x){ rows.push('<b>'+EXAM_KINDS[x.kind]+':</b> '+escapeHtml(x.name)); });
+  var longest = findGaps(events).sort(function(a,b){ return (b.end-b.start)-(a.end-a.start); })[0];
+  if(longest && first){
+    var idea = pickedIdeaFor(gapKey(tomorrow, longest), nextWeek ? -1 : 0);
+    rows.push('<b>Longest gap:</b> '+minToClock(longest.start)+'–'+minToClock(longest.end)+' · '+
+      (idea ? escapeHtml(idea.name)+' planned' : 'nothing planned'));
+  }
+  return '<div class="tonight"><p><b>Tomorrow · '+DAY_FULL[tomorrow]+'</b></p><ul>'+
+    rows.map(function(r){ return '<li>'+r+'</li>'; }).join("")+'</ul>'+
+    '<p class="sub"><button type="button" class="pick-btn" data-plan-tomorrow="'+tomorrow+'"'+(nextWeek ? ' data-next-week' : '')+'>Plan tomorrow →</button></p></div>';
 }
 
 /* Meal reminder: from 10 AM, if today's lunch window has no meal picked, Next up says so with a button
@@ -4424,6 +4459,8 @@ function init(){
     var energyResultBtn = ev.target.closest("[data-energy-result]");
     if(energyResultBtn) setEnergyResult(energyResultBtn.dataset.energyDate, energyResultBtn.dataset.energyResult);
     if(ev.target.closest("[data-plan-ahead]")) planNextWeek();
+    var tomorrowBtn = ev.target.closest("[data-plan-tomorrow]");
+    if(tomorrowBtn){ if(tomorrowBtn.hasAttribute("data-next-week")) planNextWeek(); else planDay(tomorrowBtn.dataset.planTomorrow); }
     var timerStartBtn = ev.target.closest("[data-timer-start]");
     if(timerStartBtn) startTimer(timerStartBtn.dataset.timerStart);
     if(ev.target.closest("[data-timer-pause]")) pauseTimer();
