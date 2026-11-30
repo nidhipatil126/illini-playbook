@@ -2734,10 +2734,47 @@ function nextUpLines(byDay, now){
       ? 'Tomorrow starts with '+escapeHtml(first.ref.title)+' at '+minToClock(first.startMin)+'.'
       : 'Tomorrow is free.')+'</p>');
   }
+  if(day==="Sun" && minute >= PLAN_NUDGE_FROM_MIN) lines.push(planNextWeekLine());
   if(minute >= SLEEP_REMINDER_FROM_MIN) lines.push(sleepLine(byDay, day, minute));
   if(minute < SLEEP_ASK_UNTIL_MIN) lines.push(sleepCheckIn(now));
   if(shouldAskEnergy(events, minute)) lines.push(energyCheckIn(now));
   return {day:day, html:lines.join("")};
+}
+
+/* Sunday planning nudge: from 4 PM on Sunday, Next up says how many of next week's gaps are still
+   open, with a button that opens next week's Monday. With PLAN_NUDGE_DONE_AT or fewer open, it says it's planned. */
+var PLAN_NUDGE_FROM_MIN = 16*60;
+var PLAN_NUDGE_DONE_AT = 2;
+
+// Next week's gaps, and how many have an idea or meal planned.
+function nextWeekPlanCount(){
+  var byDay = expandByDay(-1);
+  var count = {gaps:0, planned:0};
+  DAYS.forEach(function(d){
+    findGaps(byDay[d]).forEach(function(g){
+      var key = gapKey(d, g);
+      count.gaps++;
+      if(pickValue(key, -1) || state.mealPicks[key]) count.planned++;
+    });
+  });
+  return count;
+}
+
+function planNextWeekLine(){
+  var count = nextWeekPlanCount();
+  var open = count.gaps - count.planned;
+  if(open <= PLAN_NUDGE_DONE_AT) return '<p class="sleep-line"><b>\u2713 Next week is planned</b></p>';
+  return '<p class="sleep-line"><b>Next week:</b> '+open+' of '+count.gaps+' gaps open '+
+    '<button type="button" class="pick-btn" data-plan-ahead>Plan next week \u2192</button></p>';
+}
+
+// "Plan next week": Schedule switches to Next week with Monday open.
+function planNextWeek(){
+  state.weekAhead = true;
+  state.selectedDay = "Mon";
+  state.changeFormFor = null; state.oneTimeFormOpen = false; state.customFormGap = null;
+  showTab("schedule");
+  document.getElementById("dayDetail").scrollIntoView({behavior:"smooth", block:"start"});
 }
 
 /* Back from break: all of a break's last day, Next up says what tomorrow starts with,
@@ -3982,6 +4019,7 @@ function init(){
     if(sleepResultBtn) setSleepResult(sleepResultBtn.dataset.sleepDate, sleepResultBtn.dataset.sleepResult);
     var energyResultBtn = ev.target.closest("[data-energy-result]");
     if(energyResultBtn) setEnergyResult(energyResultBtn.dataset.energyDate, energyResultBtn.dataset.energyResult);
+    if(ev.target.closest("[data-plan-ahead]")) planNextWeek();
     var waterBtn = ev.target.closest("[data-water]");
     if(waterBtn) changeWater(waterBtn.dataset.waterDate, +waterBtn.dataset.water);
     var fuelBtn = ev.target.closest("[data-game-fuel]");
