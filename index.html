@@ -1000,7 +1000,7 @@ footer.foot{
       <h4>Next up (top of Schedule)</h4>
       <ul>
         <li>What’s happening now, what’s next, and anything planned for the current gap.</li>
-        <li><b>Sleep:</b> until noon it asks how you slept. From 6 PM it shows a bedtime, worked back from tomorrow’s first commitment (or a game day’s pre-game meal), your get-ready time and your hours of sleep (tap <b>Change</b> to set them).</li>
+        <li><b>Sleep:</b> until noon it asks how you slept; <b>Late to bed</b> or <b>Overslept</b> moves that night's bedtime 30 minutes earlier and leaves the nap out of gaps from 3 PM. From 6 PM it shows a bedtime, worked back from tomorrow’s first commitment (or a game day’s pre-game meal), your get-ready time and your hours of sleep (tap <b>Change</b> to set them).</li>
         <li><b>Energy:</b> after training (or from noon without it) it asks how you feel. <b>Wiped</b> puts rest ideas first for the rest of the day; <b>Fresh</b> puts study first.</li>
         <li><b>Water:</b> tap <b>+</b> for each 16 oz bottle. The goal is 6 on a rest day, 8 with practice or a lift, and 10 on a game or travel day.</li>
         <li><b>Game days:</b> a countdown to the game with each fuel step: a full meal 3–4 hours before, 16–20 oz of water 2 hours before, a small snack 1 hour before, a warm-up 45 minutes before, and water after. Tap a step to check it off.</li>
@@ -2544,6 +2544,11 @@ function gapIdeas(key, g, events, dateText, weeksBack){
   }
   var energy = weeksBack ? null : energyForGap(dateText, g);
   if(energy) ideas = energyOrder(ideas, energy);
+  if(g.start >= NO_NAP_FROM_MIN && shortOnSleep(dateText) && ideas.some(function(i){ return i.name===SLUMP_NAP; })){
+    var swap = ACTIVITY_IDEAS.filter(function(i){ return i.name===NAP_SWAP && i.minutes <= g.end-g.start; })[0];
+    ideas = ideas.filter(function(i){ return i.name!==SLUMP_NAP; });
+    if(swap && ideas.indexOf(swap) < 0) ideas.push(swap);
+  }
   var travel = travelSide(g, events);
   if(travel) ideas = travelIdeas(ideas, travel, g.end-g.start);
   // Before an exam, studying still comes first, even in the energy dip.
@@ -3214,11 +3219,23 @@ function clockAt(min){ return minToClock(((min % 1440) + 1440) % 1440); }
 
 function sleepHoursText(hours){ return (hours % 1 ? hours.toFixed(1) : hours)+'h'; }
 
+/* A short night: answering Late to bed or Overslept moves tonight's bedtime earlier and leaves the
+   nap out of gaps that start from 3 PM, so the day doesn't push the next night later. */
+var CATCH_UP_MIN = 30;
+var NO_NAP_FROM_MIN = 15*60;
+var SHORT_SLEEP_RESULTS = ["late", "overslept"];
+var NAP_SWAP = "Music or podcast break";
+
+function shortOnSleep(dateText){ return SHORT_SLEEP_RESULTS.indexOf(state.sleepLog[dateText]) >= 0; }
+
 function sleepLine(byDay, day, minute){
   var isSunday = day==="Sun";
   var tomorrow = DAYS[(DAYS.indexOf(day)+1)%7];
   var plan = sleepPlan(eventsOn(tomorrow, byDay, isSunday), dateOfThisWeek(tomorrow, isSunday ? -1 : 0));
-  var bedTonight = plan.bedMin + 1440;   // minutes after today's midnight
+  // After a short night (Late to bed or Overslept this morning), bedtime tonight is CATCH_UP_MIN earlier.
+  var catchUp = shortOnSleep(dateTextOf(clockNow())) ? CATCH_UP_MIN : 0;
+  var bedTonight = plan.bedMin + 1440 - catchUp;   // minutes after today's midnight
+  var early = catchUp ? ' ('+lengthText(catchUp)+' early to catch up on sleep)' : '';
   var why = plan.breakName
     ? 'to wake at '+clockAt(plan.wakeMin)+' \u2014 '+escapeHtml(plan.breakName)
     : plan.capped
@@ -3228,7 +3245,7 @@ function sleepLine(byDay, day, minute){
     : 'to wake at '+clockAt(plan.wakeMin)+' \u2014 tomorrow is free';
   var text = minute >= bedTonight
     ? '<b>Sleep:</b> Past bedtime for '+sleepHoursText(state.sleep.hours)+' of sleep '+why+'. Head to bed.'
-    : '<b>Sleep:</b> Bed by '+clockAt(bedTonight)+' '+why+'.';
+    : '<b>Sleep:</b> Bed by '+clockAt(bedTonight)+early+' '+why+'.';
   return '<p class="sleep-line">'+text+
     (state.sleepFormOpen ? '' : ' <button type="button" class="pick-btn" data-sleep-open>Change</button>')+'</p>'+
     (state.sleepFormOpen ? sleepForm() : '');
