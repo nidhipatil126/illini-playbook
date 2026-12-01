@@ -679,6 +679,7 @@ details.acc .acc-body{padding:14px 16px;}
 .sleep-dots .dot.half{background:#E5B53A;border-color:#E5B53A;}
 .water-done{font-size:13px;font-weight:800;color:var(--turf);}
 .timer-line{padding:6px 8px;border-left:4px solid var(--turf);background:var(--surface-2);}
+.due-line{padding:4px 8px;border-left:4px solid var(--turf);}
 .tonight{margin:6px 0 8px;padding:6px 10px;border-left:4px solid var(--navy);background:var(--surface-2);}
 .tonight p{margin:0 0 4px;}
 .tonight ul{margin:0 0 6px;padding:0 0 0 18px;font-size:14px;}
@@ -1153,6 +1154,7 @@ var SEASON_KEY = STORAGE_PREFIX + "illini-playbook-season-v1";
 var TEAM_KEY = STORAGE_PREFIX + "illini-playbook-team-v1";
 var GOALS_KEY = STORAGE_PREFIX + "illini-playbook-goals-v1";
 var TIMER_KEY = STORAGE_PREFIX + "illini-playbook-timer-v1";
+var TURNED_IN_KEY = STORAGE_PREFIX + "illini-playbook-turned-in-v1";
 var TOUR_SEEN_KEY = STORAGE_PREFIX + "illini-playbook-tour-seen-v1";
 var MEAL_EATEN_KEY = STORAGE_PREFIX + "illini-playbook-meal-eaten-v1";
 var EXAMS_KEY = STORAGE_PREFIX + "illini-playbook-exams-v1";
@@ -1218,6 +1220,7 @@ var state = {
   breakFormOpen: false, // whether the Breaks card's "Add break" form is showing
   weekAhead: false,     // true while Schedule shows next week (view only)
   fuelOpenGap: null,    // gap key Fuel should open next time it renders (from Next up's meal reminder)
+  turnedIn: {},         // "date|deadline id" -> true once that day's homework is turned in
   timer: null,          // running focus timer: {key, date, idea, name, endsAt, pausedLeft} (times in ms)
   timerDone: null,      // name of the idea a timer just finished, shown in Next up
   goals: {},            // group -> weekly goal in minutes (recover, study, grow, rest); missing means no goal
@@ -2600,7 +2603,9 @@ function gapIdeas(key, g, events, dateText, weeksBack){
   if(travel) ideas = travelIdeas(ideas, travel, g.end-g.start);
   // Before an exam, studying still comes first, even in the energy dip.
   // A deadline with a due time stops leading gaps that start after it on its due day.
-  var studyFor = examsInWindow(dateText).filter(function(w){ return !(w.days===0 && w.exam.time && g.start >= toMin(w.exam.time)); });
+  var studyFor = examsInWindow(dateText).filter(function(w){
+    return !(w.days===0 && ((w.exam.time && g.start >= toMin(w.exam.time)) || isTurnedIn(dateText, w.exam.id)));
+  });
   if(studyFor.length) ideas = studyFor.map(function(x){ return examStudyIdea(key, x.exam.id, weeksBack); }).concat(studyFirst(ideas));
   var custom = state.customIdeas[key];
   if(custom && !ideas.some(function(i){ return i.name===custom.name; })) ideas.push(custom);
@@ -2965,6 +2970,7 @@ function nextUpLines(byDay, now){
   var lines = [];
   var timer = timerLine();
   if(timer) lines.push(timer);
+  lines.push(dueTodayLines(dateTextOf(now), minute));
   var backLine = backFromBreakLine(byDay, day, now);
   if(backLine) lines.push(backLine);
   var current = events.find(function(e){ return e.startMin<=minute && minute<e.endMin; });
@@ -3135,6 +3141,34 @@ function tonightPreview(byDay, day, now){
   return '<div class="tonight"><p><b>Tomorrow · '+DAY_FULL[tomorrow]+'</b></p><ul>'+
     rows.map(function(r){ return '<li>'+r+'</li>'; }).join("")+'</ul>'+
     '<p class="sub"><button type="button" class="pick-btn" data-plan-tomorrow="'+tomorrow+'"'+(nextWeek ? ' data-next-week' : '')+'>Plan tomorrow →</button></p></div>';
+}
+
+/* Due today: on a deadline's day, Next up says what's due and how long is left until its due time (or
+   "Due today" without a time), until that time passes or it's marked Turned in. Turned in also stops
+   the homework leading that day's later gaps. */
+function loadTurnedIn(){
+  var saved = loadPickMap(TURNED_IN_KEY);
+  var oldest = dateOfThisWeek("Mon", 1);
+  state.turnedIn = {};
+  Object.keys(saved).forEach(function(key){ if(key.split("|")[0] >= oldest && saved[key]===true) state.turnedIn[key] = true; });
+}
+function isTurnedIn(date, examId){ return !!state.turnedIn[date+"|"+examId]; }
+function markTurnedIn(date, examId){
+  state.turnedIn[date+"|"+examId] = true;
+  savePickMap(TURNED_IN_KEY, state.turnedIn);
+  renderSchedule();
+}
+
+function dueTodayLines(date, minute){
+  return examsOn(date).filter(function(x){
+    return !isTurnedIn(date, x.id) && !(x.time && minute >= toMin(x.time));
+  }).map(function(x){
+    var head = x.time ? EXAM_KINDS[x.kind]+' at '+minToClock(toMin(x.time))+':' : EXAM_KINDS[x.kind]+' today:';
+    var left = x.time ? ' · in '+lengthText(toMin(x.time) - minute) : '';
+    var button = x.kind==="due"
+      ? ' <button type="button" class="pick-btn" data-turned-in="'+escapeAttr(x.id)+'" data-turned-in-date="'+date+'">Turned in</button>' : '';
+    return '<p class="sleep-line due-line"><b>'+head+'</b> '+escapeHtml(x.name)+left+button+'</p>';
+  }).join("");
 }
 
 /* Meal reminder: from 10 AM, if today's lunch window has no meal picked, Next up says so with a button
@@ -3631,7 +3665,8 @@ function startFresh(){
   state.mealPicks = {}; state.activityPicks = {}; state.weekPicks = {}; state.activityDone = {};
   state.customIdeas = {}; state.mealEaten = {}; state.exams = []; state.weekChanges = {}; state.changeFormFor = null;
   state.oneTimeEvents = []; state.oneTimeFormOpen = false; state.sleepLog = {}; state.energyLog = {};
-  state.breaks = []; state.breakFormOpen = false; state.timer = null; state.timerDone = null; saveTimer(); state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
+  state.breaks = []; state.breakFormOpen = false; state.timer = null; state.timerDone = null; saveTimer();
+  state.turnedIn = {}; savePickMap(TURNED_IN_KEY, {}); state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
   state.expandedGaps = {}; state.selectedDay = null; state.customFormGap = null;
   saveCommitments();
   [PICKS_KEY, ACTIVITY_PICKS_KEY, WEEK_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY, MEAL_EATEN_KEY, WEEK_CHANGES_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, GAME_FUEL_KEY, WATER_LOG_KEY].forEach(function(key){ savePickMap(key, {}); });
@@ -3654,7 +3689,7 @@ var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
   return [STORAGE_KEY, PROFILE_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
-    SEASON_KEY, TEAM_KEY, GOALS_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
+    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
 
@@ -4473,6 +4508,7 @@ function loadSavedPlan(){
   loadTeam();
   loadGoals();
   loadTimer();
+  loadTurnedIn();
   // With no saved activity level, a non-athlete starts on Light instead of the athlete default.
   if(!state.onTeam && !hasSavedProfile()) state.profile.load = "rest";
   loadMealEaten();
@@ -4529,6 +4565,8 @@ function init(){
     if(ev.target.closest("[data-plan-ahead]")) planNextWeek();
     var tomorrowBtn = ev.target.closest("[data-plan-tomorrow]");
     if(tomorrowBtn){ if(tomorrowBtn.hasAttribute("data-next-week")) planNextWeek(); else planDay(tomorrowBtn.dataset.planTomorrow); }
+    var turnedInBtn = ev.target.closest("[data-turned-in]");
+    if(turnedInBtn) markTurnedIn(turnedInBtn.dataset.turnedInDate, turnedInBtn.dataset.turnedIn);
     var timerStartBtn = ev.target.closest("[data-timer-start]");
     if(timerStartBtn) startTimer(timerStartBtn.dataset.timerStart);
     if(ev.target.closest("[data-timer-pause]")) pauseTimer();
