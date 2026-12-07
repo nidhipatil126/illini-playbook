@@ -489,6 +489,19 @@ body.tour-open{padding-bottom:60vh;}
 .move-plan textarea{display:block;width:100%;min-height:96px;margin:0 0 8px;padding:8px;font:12.5px/1.4 ui-monospace,Menlo,monospace;
   border:2px solid var(--ink);background:var(--surface);color:var(--ink);box-sizing:border-box;}
 .move-plan .custom-error{margin:0 0 8px;}
+.calendar-import .custom-error{margin:0 0 8px;}
+/* A label styled as a button (it opens the file picker), so it undoes the form-label look. */
+.calendar-import .file-btn{display:inline-block;cursor:pointer;margin:0;text-transform:none;letter-spacing:.4px;font-weight:400;color:var(--ink);}
+.calendar-import .file-btn input{position:absolute;width:1px;height:1px;opacity:0;}
+.calendar-import .file-btn:focus-within{outline:3px solid var(--accent, #E84A27);outline-offset:2px;}
+.import-list{list-style:none;margin:0 0 10px;padding:0;}
+.import-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 0;border-top:1px solid var(--line);}
+.import-row label.pick{display:flex;align-items:flex-start;gap:8px;flex:1 1 200px;min-width:0;cursor:pointer;margin:0;
+  text-transform:none;letter-spacing:normal;font-weight:400;font-size:15px;color:inherit;}
+.import-row input[type=checkbox]{width:20px;height:20px;flex:none;margin:2px 0 0;}
+.import-row .when{display:block;font-size:12.5px;color:var(--ink-soft);}
+.import-row select{flex:none;width:auto;min-height:36px;margin-left:28px;}
+.import-row.is-added{color:var(--ink-soft);}
 .commit-row{
   display:flex;align-items:center;gap:12px;padding:10px 12px;border:2px solid var(--line);
   background:var(--surface);margin-bottom:8px;
@@ -807,6 +820,7 @@ footer.foot{
     <div class="start-fresh team-card" id="teamCard" role="region" aria-label="On a team"></div>
     <div class="start-fresh" id="startFresh" role="region" aria-label="Start fresh" aria-live="polite"></div>
     <div class="start-fresh move-plan" id="movePlan" role="region" aria-label="Move your plan" aria-live="polite"></div>
+    <div class="start-fresh calendar-import" id="calendarImport" role="region" aria-label="Import from a calendar file" aria-live="polite"></div>
 
     <form class="card" id="commitForm" style="padding:20px;">
       <div class="form-grid">
@@ -1046,7 +1060,7 @@ footer.foot{
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
         <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off).</li>
-        <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app.</li>
+        <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
       </ul>
       <h4>Fuel</h4>
       <ul>
@@ -4169,6 +4183,187 @@ function usePastedPlan(){
   renderCommitList(); renderExamList(); renderBreaks(); renderTeamCard(); renderProfileInputs(); renderSchedule(); renderMovePlan();
 }
 
+/* Import from a calendar file: read an .ics exported from Apple or Google Calendar, keep the events
+   that repeat every week, and show them for review (tick box and a guessed type each) before adding.
+   Nothing leaves the phone: the file is read in the browser. */
+var MAX_CALENDAR_BYTES = 5*1024*1024;
+var MAX_IMPORT_ROWS = 60;
+var MAX_IMPORT_TEXT = 80;
+var ICS_DAYS = {MO:"Mon", TU:"Tue", WE:"Wed", TH:"Thu", FR:"Fri", SA:"Sat", SU:"Sun"};
+// First match wins, so study hall is checked before the course-code rule for classes.
+var IMPORT_TYPE_RULES = [
+  {type:"studyhall", test:/study hall/i},
+  {type:"practice", test:/practice|scrimmage/i},
+  {type:"lift", test:/\blift|weights|strength|conditioning/i},
+  {type:"game", test:/\bgame\b|\bmeet\b|\bmatch\b|tournament|\bvs\.?\s/i},
+  {type:"film", test:/\bfilm\b/i},
+  {type:"treatment", test:/treatment|rehab|trainer|physio/i},
+  {type:"travel", test:/travel|\bbus\b|flight/i},
+  {type:"interview", test:/interview/i},
+  {type:"class", test:/\b[A-Z]{2,4}\s?\d{3}\b|lecture|discussion|\blab\b|seminar|recitation/},
+  {type:"club", test:/club|meeting|\bRSO\b/i}
+];
+var calendarImport = {mode:"idle"};
+
+// Lines of an .ics file with folded lines joined back up, each as {name, params, value}.
+function icsLines(text){
+  return text.replace(/\r\n?/g, "\n").replace(/\n[ \t]/g, "").split("\n").map(function(line){
+    var colon = line.indexOf(":");
+    if(colon < 0) return null;
+    var head = line.slice(0, colon).split(";");
+    return {name:head[0].toUpperCase(), params:head.slice(1).join(";").toUpperCase(), value:line.slice(colon+1)};
+  }).filter(Boolean);
+}
+
+function icsText(value){
+  return value.replace(/\\n/gi, " ").replace(/\\([,;\\])/g, "$1").trim();
+}
+
+// A DTSTART/DTEND as a local Date, or null for an all-day date. "Z" times are UTC; others are the
+// calendar's own time zone, read as the clock time it says.
+function icsDate(line){
+  var m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z?)$/.exec(line.value.trim());
+  if(!m) return null;
+  var parts = [+m[1], +m[2]-1, +m[3], +m[4], +m[5]];
+  return m[7] ? new Date(Date.UTC.apply(null, parts)) : new Date(parts[0], parts[1], parts[2], parts[3], parts[4]);
+}
+
+function icsDurationMin(value){
+  var m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?$/.exec(value.trim());
+  return m ? (+(m[1]||0))*24*60 + (+(m[2]||0))*60 + (+(m[3]||0)) : 0;
+}
+
+function hhmm(date){ return (date.getHours()<10 ? "0" : "")+date.getHours()+":"+(date.getMinutes()<10 ? "0" : "")+date.getMinutes(); }
+
+/* Weekly events from a calendar file, as commitments without ids. One-off, all-day, cancelled,
+   ended, every-other-week and overnight events are left out. Events with the same title, time and
+   place are merged into one with all their days (a MWF lecture saved as three events). */
+function parseCalendar(text, today){
+  var lines = icsLines(text);
+  if(!lines.some(function(l){ return l.name==="BEGIN" && /^VCALENDAR$/i.test(l.value.trim()); })) return null;
+  var events = [], current = null;
+  lines.forEach(function(l){
+    if(l.name==="BEGIN" && /^VEVENT$/i.test(l.value.trim())) current = {};
+    else if(l.name==="END" && /^VEVENT$/i.test(l.value.trim())){ if(current) events.push(current); current = null; }
+    else if(current && !(l.name in current)) current[l.name] = l;
+  });
+  var merged = [];
+  events.forEach(function(e){
+    if(!e.RRULE || !e.DTSTART || e["RECURRENCE-ID"]) return;
+    if(e.STATUS && /CANCELLED/i.test(e.STATUS.value)) return;
+    var rule = {};
+    e.RRULE.value.toUpperCase().split(";").forEach(function(part){ var kv = part.split("="); rule[kv[0]] = kv[1]; });
+    if(rule.FREQ!=="WEEKLY" || (rule.INTERVAL && +rule.INTERVAL!==1)) return;
+    var start = icsDate(e.DTSTART);
+    if(!start) return;
+    if(rule.UNTIL){
+      var until = /^(\d{4})(\d{2})(\d{2})/.exec(rule.UNTIL);
+      if(until && until[1]+"-"+until[2]+"-"+until[3] < today) return;
+    }
+    var end = e.DTEND ? icsDate(e.DTEND) : e.DURATION ? new Date(start.getTime() + icsDurationMin(e.DURATION.value)*60000) : null;
+    if(!end || end.toDateString()!==start.toDateString() || end <= start) return;
+    // BYDAY is in the calendar's own time zone; a UTC start that lands on another local day moves them all.
+    var shift = 0;
+    if(/Z$/.test(e.DTSTART.value.trim())){
+      var utcDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate())).getUTCDay();
+      shift = (start.getDay() - utcDay + 7) % 7;
+    }
+    var codes = rule.BYDAY ? rule.BYDAY.split(",") : [Object.keys(ICS_DAYS)[(start.getDay()+6)%7]];
+    var days = codes.map(function(code){
+      var day = ICS_DAYS[code.replace(/^[-+]?\d+/, "")];
+      return day ? DAYS[(DAYS.indexOf(day)+shift)%7] : null;
+    }).filter(Boolean);
+    var title = e.SUMMARY ? icsText(e.SUMMARY.value).slice(0, MAX_IMPORT_TEXT) : "";
+    if(!title || !days.length) return;
+    var item = {title:title, start:hhmm(start), end:hhmm(end), loc:e.LOCATION ? icsText(e.LOCATION.value).slice(0, MAX_IMPORT_TEXT) : "", days:days};
+    var same = merged.filter(function(x){ return x.title===item.title && x.start===item.start && x.end===item.end && x.loc===item.loc; })[0];
+    if(same) days.forEach(function(d){ if(same.days.indexOf(d)<0) same.days.push(d); });
+    else merged.push(item);
+  });
+  merged.forEach(function(item){ item.days.sort(function(a, b){ return DAYS.indexOf(a) - DAYS.indexOf(b); }); });
+  return merged.slice(0, MAX_IMPORT_ROWS);
+}
+
+// The type an event's title suggests, from the types this user is offered; Other when nothing fits.
+function guessType(title){
+  var offered = offeredTypes();
+  var rule = IMPORT_TYPE_RULES.filter(function(r){ return r.test.test(title) && offered.indexOf(r.type)>=0; })[0];
+  return rule ? rule.type : "other";
+}
+
+function alreadyAdded(item){
+  return state.commitments.some(function(c){
+    return c.title===item.title && c.start===item.start && c.end===item.end && c.days.join()===item.days.join();
+  });
+}
+
+function readCalendarFile(file){
+  if(!file) return;
+  if(file.size > MAX_CALENDAR_BYTES){ calendarImport = {mode:"idle", error:"That file is too big to be a calendar export."}; renderCalendarImport(); return; }
+  file.text().then(function(text){
+    var items = parseCalendar(text, dateTextOf(clockNow()));
+    if(!items) calendarImport = {mode:"idle", error:"That isn\u2019t a calendar file. Export your calendar as an .ics file and try again."};
+    else if(!items.length) calendarImport = {mode:"idle", error:"No events in that file repeat every week. One-off and all-day events aren\u2019t brought in."};
+    else calendarImport = {mode:"review", items:items.map(function(item){
+      var added = alreadyAdded(item);
+      return Object.assign(item, {type:guessType(item.title), added:added, chosen:!added});
+    })};
+    renderCalendarImport();
+  }).catch(function(){
+    calendarImport = {mode:"idle", error:"Couldn\u2019t read that file. Try exporting it again."};
+    renderCalendarImport();
+  });
+}
+
+function importRowHtml(item, i){
+  var options = offeredTypes(item.type).map(function(type){
+    return '<option value="'+type+'"'+(type===item.type ? ' selected' : '')+'>'+TYPE_META[type].label+'</option>';
+  }).join("");
+  return '<li class="import-row'+(item.added ? ' is-added' : '')+'">'+
+    '<label class="pick"><input type="checkbox" data-import-pick="'+i+'"'+(item.chosen ? ' checked' : '')+'>'+
+      '<span><b>'+escapeHtml(item.title)+'</b>'+
+      '<span class="when">'+item.days.join(" ")+' \u00b7 '+minToClock(toMin(item.start))+'\u2013'+minToClock(toMin(item.end))+
+      (item.loc ? ' \u00b7 '+escapeHtml(item.loc) : '')+(item.added ? ' \u00b7 already added' : '')+'</span></span></label>'+
+    '<select data-import-type="'+i+'" aria-label="Type for '+escapeAttr(item.title)+'">'+options+'</select></li>';
+}
+
+function renderCalendarImport(){
+  var el = document.getElementById("calendarImport");
+  var c = calendarImport;
+  if(c.mode==="review"){
+    el.innerHTML = '<p><b>Found '+countText(c.items.length, "weekly event")+'.</b> Untick any you don\u2019t want and check each type, then add them.</p>'+
+      '<ul class="import-list">'+c.items.map(importRowHtml).join("")+'</ul>'+
+      '<div class="start-fresh-actions"><button type="button" class="btn" data-import-add></button>'+
+      '<button type="button" class="btn secondary" data-import-cancel>Cancel</button></div>';
+    renderImportCount();
+    return;
+  }
+  el.innerHTML = (c.mode==="done" ? '<p><b>Added '+countText(c.count, "commitment")+'.</b> They\u2019re on Schedule now.</p>' : '')+
+    '<p>Have your classes or practices in Apple or Google Calendar? Export it as an .ics file (Google: Settings \u2192 Import &amp; export \u2192 Export; Apple: File \u2192 Export), then choose it here. Events that repeat every week come in.</p>'+
+    '<p class="custom-error" role="alert">'+escapeHtml(c.error || "")+'</p>'+
+    '<div class="start-fresh-actions"><label class="btn secondary file-btn">Import from a calendar file'+
+    '<input type="file" accept=".ics,text/calendar" data-import-file></label></div>';
+}
+
+// The Add button says how many are ticked, and can't be pressed with none.
+function renderImportCount(){
+  var count = calendarImport.items.filter(function(item){ return item.chosen; }).length;
+  var button = document.querySelector("#calendarImport [data-import-add]");
+  button.textContent = "Add "+countText(count, "commitment");
+  button.disabled = !count;
+}
+
+function addImportedEvents(){
+  var chosen = calendarImport.items.filter(function(item){ return item.chosen; });
+  chosen.forEach(function(item){
+    state.commitments.push({id:uid(), title:item.title, type:item.type, start:item.start, end:item.end,
+      days:item.days.slice(), loc:item.loc, notes:""});
+  });
+  saveCommitments();
+  calendarImport = {mode:"done", count:chosen.length};
+  renderCalendarImport(); renderCommitList(); renderStartFresh(); renderSchedule();
+}
+
 function renderMovePlan(){
   var el = document.getElementById("movePlan");
   var m = movePlan;
@@ -5144,6 +5339,7 @@ function init(){
   renderTypeOptions();
   renderTagFilter();
   renderMovePlan();
+  renderCalendarImport();
   renderDirectory();
   buildFuelDaySelector();
   renderProfileInputs();
@@ -5305,6 +5501,17 @@ function init(){
     if(ev.target.closest("[data-check-plan]")) checkPastedPlan(document.getElementById("pastePlanText").value);
     if(ev.target.closest("[data-use-plan]")) usePastedPlan();
     if(ev.target.closest("[data-move-cancel]")){ movePlan = {mode:"idle"}; renderMovePlan(); }
+  });
+  document.getElementById("calendarImport").addEventListener("change", function(ev){
+    if(ev.target.matches("[data-import-file]")){ readCalendarFile(ev.target.files[0]); return; }
+    var pick = ev.target.closest("[data-import-pick]");
+    if(pick){ calendarImport.items[+pick.dataset.importPick].chosen = pick.checked; renderImportCount(); }
+    var type = ev.target.closest("[data-import-type]");
+    if(type) calendarImport.items[+type.dataset.importType].type = type.value;
+  });
+  document.getElementById("calendarImport").addEventListener("click", function(ev){
+    if(ev.target.closest("[data-import-add]")) addImportedEvents();
+    if(ev.target.closest("[data-import-cancel]")){ calendarImport = {mode:"idle"}; renderCalendarImport(); }
   });
   document.getElementById("tourReplay").addEventListener("click", function(){ startTour(); });
   document.getElementById("startFresh").addEventListener("click", function(ev){
