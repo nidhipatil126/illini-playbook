@@ -1086,7 +1086,7 @@ footer.foot{
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
         <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off). From 2 weeks before your first final, a Finals strip under Next up lists every final still ahead with how many days until each.</li>
-        <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
+        <li><b>Start fresh</b> clears the week. After Start fresh, New semester, a calendar import or pasting a plan, <b>Undo</b> puts everything back for a minute. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
       </ul>
       <h4>Fuel</h4>
       <ul>
@@ -1782,20 +1782,22 @@ function semesterCountText(list){
 
 function newSemesterOffer(){
   if(!lastFinal()){
-    return newSemesterNote ? '<p class="finals-after new-semester-note" role="status"><b>New semester started.</b> '+newSemesterNote+'</p>' : '';
+    return newSemesterNote ? '<div class="finals-after new-semester-note" role="status"><p><b>New semester started.</b> '+newSemesterNote+'</p>'+
+      (canUndo("finals") ? '<div class="start-fresh-actions">'+undoButton("finals")+'</div>' : '')+'</div>' : '';
   }
   if(newSemesterConfirming){
     return '<div class="finals-after new-semester"><p><b>Start a new semester?</b> This removes '+
       semesterCountText(semesterCommitments())+', your finals, exams and deadlines, picks and done marks, and the grocery list. '+
-      'Practices, lifts, games and other training stay, and so do your weight, foods you avoid, sleep and settings. It can\u2019t be undone.</p>'+
+      'Practices, lifts, games and other training stay, and so do your weight, foods you avoid, sleep and settings. You can undo it for a minute.</p>'+
       '<div class="start-fresh-actions"><button type="button" class="btn danger" data-new-semester-yes>Yes, new semester</button>'+
       '<button type="button" class="btn secondary" data-new-semester-cancel>Cancel</button></div></div>';
   }
-  return '<div class="finals-after new-semester"><p>Done after finals? Clear this semester\u2019s classes and keep your training and settings.</p>'+
+  return '<div class="finals-after new-semester">'+undoneNote("finals")+'<p>Done after finals? Clear this semester\u2019s classes and keep your training and settings.</p>'+
     '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-new-semester>New semester</button></div></div>';
 }
 
 function startNewSemester(){
+  rememberForUndo("finals", planData());
   var semester = semesterCommitments();
   var removed = semester.map(function(c){ return c.id; });
   state.commitments = state.commitments.filter(function(c){ return removed.indexOf(c.id)<0; });
@@ -4110,9 +4112,9 @@ function renderStartFresh(){
   var html;
   if(state.commitments.length===0){
     html = '<p>'+note+'No commitments yet. Add your own below, or load the sample week to see how the app works.</p>'+
-      '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-load-sample>Load the sample week</button></div>';
+      '<div class="start-fresh-actions">'+undoButton("startFresh")+'<button type="button" class="btn secondary" data-load-sample>Load the sample week</button></div>';
   } else if(startFreshConfirming){
-    html = '<p><b>Clear everything?</b> This removes your commitments, picks, Mark done and Mark eaten check-ins, custom ideas and exams. It can\u2019t be undone.</p>'+
+    html = '<p><b>Clear everything?</b> This removes your commitments, picks, Mark done and Mark eaten check-ins, custom ideas and exams. You can undo it for a minute.</p>'+
       '<div class="start-fresh-actions"><button type="button" class="btn danger" data-start-fresh-yes>Yes, start fresh</button>'+
       '<button type="button" class="btn secondary" data-start-fresh-cancel>Cancel</button></div>';
   } else {
@@ -4124,6 +4126,7 @@ function renderStartFresh(){
 }
 
 function startFresh(){
+  rememberForUndo("startFresh", planData());
   state.commitments = [];
   state.mealPicks = {}; state.activityPicks = {}; state.weekPicks = {}; state.activityDone = {};
   state.customIdeas = {}; state.mealEaten = {}; state.exams = []; state.weekChanges = {}; state.changeFormFor = null;
@@ -4160,7 +4163,8 @@ function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length)
 // What the Move your plan card shows: idle, copied, copyFallback, paste, confirm or done.
 var movePlan = {mode:"idle"};
 
-function planText(){
+// Everything saved for the plan, by key name without the test copy's prefix.
+function planData(){
   var data = {};
   planStorageKeys().forEach(function(key){
     var value = null;
@@ -4169,8 +4173,66 @@ function planText(){
   });
   // The sample week isn't saved until it's changed, so the schedule always comes from what's shown.
   data[planKeyName(STORAGE_KEY)] = JSON.stringify(state.commitments);
-  return JSON.stringify({app:PLAN_TEXT_APP, version:PLAN_TEXT_VERSION, copied:dateOfThisWeek(todayName()), data:data});
+  return data;
 }
+
+function planText(){
+  return JSON.stringify({app:PLAN_TEXT_APP, version:PLAN_TEXT_VERSION, copied:dateOfThisWeek(todayName()), data:planData()});
+}
+
+// Saves a whole plan in place of this one and reloads it. False if the browser wouldn't save it.
+function applyPlanData(data){
+  try{
+    planStorageKeys().forEach(function(key){
+      var value = data[planKeyName(key)];
+      if(typeof value==="string") localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    });
+  }catch(e){ return false; }
+  loadSavedPlan();
+  state.selectedDay = null; state.changeFormFor = null; state.customFormGap = null; state.expandedGaps = {};
+  state.oneTimeFormOpen = false; state.breakFormOpen = false;
+  renderLoadLabels(); renderTypeOptions(); renderTagFilter();
+  return true;
+}
+
+/* Undo: Start fresh, New semester, a calendar import and Paste a plan each keep a copy of the plan
+   from just before, and their card offers Undo for a minute. Undo puts that copy back, so anything
+   changed in between is undone too. */
+var UNDO_FOR_MS = 60*1000;
+var undoState = null; // {card, data, until}
+var undoneCard = "";  // the card whose last action was undone, so it can say so
+
+function rememberForUndo(card, data){
+  undoState = {card:card, data:data, until:Date.now() + UNDO_FOR_MS};
+  undoneCard = "";
+  setTimeout(renderUndoCards, UNDO_FOR_MS + 50);
+}
+
+function canUndo(card){ return !!undoState && undoState.card===card && Date.now() < undoState.until; }
+
+function undoButton(card){
+  return canUndo(card) ? '<button type="button" class="btn secondary" data-undo>Undo</button>' : '';
+}
+
+function renderUndoCards(){ renderStartFresh(); renderFinals(); renderCalendarImport(); renderMovePlan(); }
+
+function undoLast(){
+  if(!undoState || Date.now() >= undoState.until) return;
+  var card = undoState.card;
+  if(!applyPlanData(undoState.data)) return;
+  undoState = null;
+  undoneCard = card;
+  startFreshConfirming = false; newSemesterConfirming = false; newSemesterNote = "";
+  startFreshMessage = card==="startFresh" ? {text:"Undone.", count:state.commitments.length} : {text:"", count:-1};
+  if(card==="calendarImport") calendarImport = {mode:"idle"};
+  if(card==="movePlan") movePlan = {mode:"idle"};
+  renderCommitList(); renderExamList(); renderBreaks(); renderTeamCard(); renderProfileInputs(); renderSchedule();
+  renderUndoCards();
+}
+
+// "Undone." in a card whose action was just undone (Start fresh has its own note).
+function undoneNote(card){ return undoneCard===card ? '<p><b>Undone.</b> Everything is back the way it was.</p>' : ''; }
 
 function countText(n, word){ return n+" "+word+(n===1?"":"s"); }
 
@@ -4216,22 +4278,13 @@ function checkPastedPlan(text){
 }
 
 function usePastedPlan(){
-  var plan = movePlan.plan;
-  try{
-    planStorageKeys().forEach(function(key){
-      var value = plan.data[planKeyName(key)];
-      if(typeof value==="string") localStorage.setItem(key, value);
-      else localStorage.removeItem(key);
-    });
-  }catch(e){
+  var before = planData();
+  if(!applyPlanData(movePlan.plan.data)){
     movePlan = {mode:"paste", error:"This app couldn\u2019t save the plan. Check that the browser isn\u2019t in Private mode, then try again."};
     renderMovePlan();
     return;
   }
-  loadSavedPlan();
-  state.selectedDay = null; state.changeFormFor = null; state.customFormGap = null; state.expandedGaps = {};
-  state.oneTimeFormOpen = false; state.breakFormOpen = false;
-  renderLoadLabels(); renderTypeOptions(); renderTagFilter();
+  rememberForUndo("movePlan", before);
   movePlan = {mode:"done", commitments:movePlan.commitments, exams:movePlan.exams};
   startFreshMessage = {text:"", count:-1};
   renderCommitList(); renderExamList(); renderBreaks(); renderTeamCard(); renderProfileInputs(); renderSchedule(); renderMovePlan();
@@ -4392,7 +4445,8 @@ function renderCalendarImport(){
     renderImportCount();
     return;
   }
-  el.innerHTML = (c.mode==="done" ? '<p><b>Added '+countText(c.count, "commitment")+'.</b> They\u2019re on Schedule now.</p>' : '')+
+  el.innerHTML = (c.mode==="done" ? '<p><b>Added '+countText(c.count, "commitment")+'.</b> They\u2019re on Schedule now.</p>'+
+      (canUndo("calendarImport") ? '<div class="start-fresh-actions">'+undoButton("calendarImport")+'</div>' : '') : undoneNote("calendarImport"))+
     '<p>Have your classes or practices in Apple or Google Calendar? Export it as an .ics file (Google: Settings \u2192 Import &amp; export \u2192 Export; Apple: File \u2192 Export), then choose it here. Events that repeat every week come in.</p>'+
     '<p class="custom-error" role="alert">'+escapeHtml(c.error || "")+'</p>'+
     '<div class="start-fresh-actions"><label class="btn secondary file-btn">Import from a calendar file'+
@@ -4408,6 +4462,7 @@ function renderImportCount(){
 }
 
 function addImportedEvents(){
+  rememberForUndo("calendarImport", planData());
   var chosen = calendarImport.items.filter(function(item){ return item.chosen; });
   chosen.forEach(function(item){
     state.commitments.push({id:uid(), title:item.title, type:item.type, start:item.start, end:item.end,
@@ -4472,12 +4527,13 @@ function renderMovePlan(){
   } else if(m.mode==="confirm"){
     html = '<p><b>Replace everything here?</b> The pasted plan has '+countText(m.commitments, "commitment")+' and '+countText(m.exams, "exam")+
       (m.plan.copied && isDateText(m.plan.copied) ? ', copied '+shortDate(m.plan.copied) : '')+
-      '. It replaces this app\u2019s schedule, picks, check-offs, exams and weight. It can\u2019t be undone.</p>'+
+      '. It replaces this app\u2019s schedule, picks, check-offs, exams and weight. You can undo it for a minute.</p>'+
       '<div class="start-fresh-actions"><button type="button" class="btn danger" data-use-plan>Yes, replace</button>'+
       '<button type="button" class="btn secondary" data-move-cancel>Cancel</button></div>';
   } else {
-    html = (m.mode==="done" ? '<p><b>Plan moved in: '+countText(m.commitments, "commitment")+' and '+countText(m.exams, "exam")+'.</b></p>' : '')+
-      '<p>Moving to the home screen app or a new phone? Copy your plan here, then paste it there.</p>'+buttons;
+    html = (m.mode==="done" ? '<p><b>Plan moved in: '+countText(m.commitments, "commitment")+' and '+countText(m.exams, "exam")+'.</b></p>' : undoneNote("movePlan"))+
+      '<p>Moving to the home screen app or a new phone? Copy your plan here, then paste it there.</p>'+
+      (canUndo("movePlan") ? buttons.replace('<div class="start-fresh-actions">', '<div class="start-fresh-actions">'+undoButton("movePlan")) : buttons);
   }
   el.innerHTML = html;
 }
@@ -5601,6 +5657,7 @@ function init(){
     if(ev.target.closest("[data-import-cancel]")){ calendarImport = {mode:"idle"}; renderCalendarImport(); }
   });
   document.getElementById("tourReplay").addEventListener("click", function(){ startTour(); });
+  document.getElementById("tab-add").addEventListener("click", function(ev){ if(ev.target.closest("[data-undo]")) undoLast(); });
   document.getElementById("feedbackCard").addEventListener("submit", function(ev){ ev.preventDefault(); copyFeedback(); });
   document.getElementById("startFresh").addEventListener("click", function(ev){
     if(ev.target.closest("[data-start-fresh]")){ startFreshConfirming = true; renderStartFresh(); }
