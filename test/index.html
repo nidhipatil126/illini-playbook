@@ -1069,7 +1069,7 @@ footer.foot{
         <li>A pick is for <b>Just this week</b> unless you switch it to <b>Every week</b> under the menu.</li>
         <li><b>Change this week</b> on a commitment skips it or moves its time for this week only. <b>+ Add one-time event</b> adds something to just that day.</li>
         <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist, the gap before it lists packing first, and the gap after it lists a real meal first.</li>
-        <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and Grow (career) ideas first, and the wake-up is 9 AM unless something starts earlier. On the last day, Next up says classes start tomorrow.</li>
+        <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and Grow (career) ideas first, and the wake-up is your break wake time (9 AM unless you pick another, 7–10 AM, in the Breaks card) unless something starts earlier. Each break day, Next up shows a <b>Break routine</b>: your wake-up, an hour to move or train and half an hour outside, each in a free gap, to check off. On the last day, Next up says classes start tomorrow.</li>
         <li><b>Next week</b> (switch above the day tiles) shows next week’s days with its busiest day, earliest start, exams, breaks and travel. It’s a look only; pick ideas once the week starts.</li>
         <li>Gaps between 1 and 4 PM list pick-me-ups first for the afternoon energy dip. From 3 days before an exam or deadline (1 day before a weekly one), study ideas come first.</li>
       </ul>
@@ -1301,7 +1301,7 @@ var state = {
   goalsFormOpen: false, // whether Recap's weekly goals form is showing
   onTeam: true,         // false in non-athlete mode: no NCAA hours or game fuel in Recap, Move ideas instead of recovery
   grocery: {own:[], checked:{}}, // own: item names typed in; checked: "monday date|item" -> true
-  gameFuelDone: {},     // "date|step" (meal, water, snack, refill, or final-<id> for a final's meal) -> true when checked off
+  gameFuelDone: {},     // "date|step" (meal, water, snack, refill, final-<id> for a final's meal, break-move or break-outside) -> true when checked off
   waterLog: {},         // date -> 16 oz bottles drunk that day
   sleep: {hours:8, readyMin:60}, // sleep goal and time to get ready before the first commitment
   sleepFormOpen: false,  // whether Next up's sleep settings are showing
@@ -1571,9 +1571,13 @@ function renderBreaks(){
         '<button type="button" class="btn secondary" data-break-cancel>Cancel</button></div>'+
       '</div>'
     : '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-break-open>+ Add break</button></div>';
+  var wake = '<div class="change-times break-wake"><label>Wake on break days<select data-break-wake>'+
+    BREAK_WAKE_CHOICES.map(function(m){
+      return '<option value="'+m+'"'+(m===state.sleep.breakWakeMin ? ' selected' : '')+'>'+minToClock(m)+'</option>';
+    }).join("")+'</select></label></div>';
   el.innerHTML = '<h3>Breaks</h3>'+
-    '<p>Classes and study hall pause on break days; training stays. Gaps put rest and side projects first.</p>'+
-    list+form;
+    '<p>Classes and study hall pause on break days; training stays. Gaps put rest and side projects first, and Next up shows a break routine.</p>'+
+    list+(shown.length ? wake : '')+form;
   // The Finals card offers a winter break, so it changes whenever breaks do.
   renderFinals();
 }
@@ -3199,6 +3203,56 @@ function finalDaySteps(f){
   return [meal, {time:minToClock(start), from:start, until:end, what:finalTitle(f), note:f.room}];
 }
 
+/* Break routine: on a break day, Next up lists the break wake time, then an hour to move or train and
+   half an hour outside, each in a free gap, to check off like game-day fuel. Without a gap that fits,
+   a block says Anytime. An athlete with training already scheduled that day gets that instead of more. */
+var BREAK_TRAINING_TYPES = ["practice", "lift", "game"];
+var BREAK_STEP_PREFIX = "break-";
+var BREAK_MOVE_MIN = 60, BREAK_OUTSIDE_MIN = 30;
+// Move an hour after waking at the earliest; get outside from noon, in daylight.
+var BREAK_MOVE_AFTER_WAKE_MIN = 60, BREAK_OUTSIDE_FROM_MIN = 12*60;
+
+// The first free time from `from` on that fits `length`, as {start, end}, or null.
+function freeSlot(gaps, from, length){
+  for(var i = 0; i < gaps.length; i++){
+    var start = Math.max(gaps[i].start, from);
+    if(gaps[i].end - start >= length) return {start:start, end:start + length};
+  }
+  return null;
+}
+
+function breakRoutineSteps(events, plan){
+  var wakeMin = plan.wakeMin;
+  var gaps = findGaps(events);
+  var training = state.onTeam && events.filter(function(e){ return BREAK_TRAINING_TYPES.indexOf(e.ref.type)>=0; })
+    .sort(function(a,b){ return a.startMin-b.startMin; })[0];
+  var move = training ? {start:training.startMin, end:training.endMin} : freeSlot(gaps, wakeMin + BREAK_MOVE_AFTER_WAKE_MIN, BREAK_MOVE_MIN);
+  var outside = freeSlot(gaps, Math.max(BREAK_OUTSIDE_FROM_MIN, move ? move.end : 0), BREAK_OUTSIDE_MIN);
+  var block = function(key, slot, what, note){
+    return slot
+      ? {key:BREAK_STEP_PREFIX+key, time:minToClock(slot.start)+"\u2013"+minToClock(slot.end), from:slot.start, until:slot.end, what:what, note:note}
+      : {key:BREAK_STEP_PREFIX+key, time:"Anytime", from:0, until:LAST_MINUTE, what:what, note:note};
+  };
+  var moveStep = training
+    ? {time:minToClock(training.startMin), from:training.startMin, until:training.endMin, what:training.ref.title, note:"Your training today"}
+    : block("move", move, state.onTeam ? "Train" : "Move", state.onTeam ? "A lift, a run or skills work, an hour" : "A walk, the gym or a class, an hour");
+  return [
+    {time:minToClock(wakeMin), from:wakeMin, until:wakeMin + 60, what:"Up",
+      note:plan.first ? "Earlier than your "+minToClock(state.sleep.breakWakeMin)+" break wake-up, for "+plan.first.ref.title
+        : "Same time every break day keeps spring from being a shock"},
+    moveStep,
+    block("outside", outside, "Get outside", "A walk, errands or time with friends, half an hour")
+  ];
+}
+
+function breakRoutine(byDay, day, date, minute){
+  var onBreak = breakOn(date);
+  if(!onBreak) return "";
+  var events = byDay[day];
+  var plan = sleepPlan(events.slice().sort(function(a,b){ return a.startMin-b.startMin; }), date);
+  return countdownHtml("Break routine \u00b7 "+escapeHtml(onBreak.name), breakRoutineSteps(events, plan), minute, date, true);
+}
+
 // The next final today that hasn't ended, as a countdown, or "" on days without one.
 function finalCountdown(date, minute){
   var f = finalsInOrder().filter(function(x){ return x.date===date && finalEnd(x) >= minute; })[0];
@@ -3216,7 +3270,7 @@ function loadGameFuelDone(){
   state.gameFuelDone = {};
   Object.keys(saved).forEach(function(key){
     var parts = key.split("|");
-    if(isDateText(parts[0]) && parts[0] >= oldest && (GAME_FUEL_STEPS.indexOf(parts[1])>=0 || parts[1].indexOf(FINAL_STEP_PREFIX)===0) && saved[key]===true) state.gameFuelDone[key] = true;
+    if(isDateText(parts[0]) && parts[0] >= oldest && (GAME_FUEL_STEPS.indexOf(parts[1])>=0 || parts[1].indexOf(FINAL_STEP_PREFIX)===0 || parts[1].indexOf(BREAK_STEP_PREFIX)===0) && saved[key]===true) state.gameFuelDone[key] = true;
   });
 }
 
@@ -3414,6 +3468,7 @@ function nextUpLines(byDay, now){
 
   lines.push(gameCountdown(events, minute, dateTextOf(now)));
   lines.push(finalCountdown(dateTextOf(now), minute));
+  lines.push(breakRoutine(byDay, day, dateTextOf(now), minute));
   lines.push(waterLine(events, dateTextOf(now), minute));
   var mealReminder = unplannedMealLine(day, events, minute);
   if(mealReminder) lines.push(mealReminder);
@@ -3697,11 +3752,15 @@ var FREE_DAY_WAKE_MIN = 9*60;
 // Next up shows the bedtime from this time on.
 var SLEEP_REMINDER_FROM_MIN = 18*60;
 
+// Break days wake at a time you pick, 7-10 AM, so a break doesn't drift into sleeping in.
+var BREAK_WAKE_CHOICES = [7*60, 7*60+30, 8*60, 8*60+30, 9*60, 9*60+30, 10*60];
+
 function loadSleep(){
-  state.sleep = {hours:8, readyMin:60};
+  state.sleep = {hours:8, readyMin:60, breakWakeMin:FREE_DAY_WAKE_MIN};
   var saved = loadPickMap(SLEEP_KEY);
   if(SLEEP_HOUR_CHOICES.indexOf(saved.hours)>=0) state.sleep.hours = saved.hours;
   if(READY_MIN_CHOICES.indexOf(saved.readyMin)>=0) state.sleep.readyMin = saved.readyMin;
+  if(BREAK_WAKE_CHOICES.indexOf(saved.breakWakeMin)>=0) state.sleep.breakWakeMin = saved.breakWakeMin;
 }
 function saveSleep(){ savePickMap(SLEEP_KEY, state.sleep); }
 
@@ -3711,7 +3770,7 @@ function eventsOn(day, byDay, nextWeek){
 }
 
 // {wakeMin, bedMin (minutes after the previous midnight; negative means before it), first event or null}
-// On a break day, wake by the free-day time unless something starts early enough to need an earlier one.
+// On a break day, wake at your break wake time unless something starts early enough to need an earlier one.
 // On a game day the pre-game meal counts too, so waking up leaves time to eat it.
 function sleepPlan(events, dateText){
   var first = events[0] || null;
@@ -3721,8 +3780,9 @@ function sleepPlan(events, dateText){
   }
   var onBreak = breakOn(dateText);
   var wake = first ? Math.max(0, first.startMin - state.sleep.readyMin) : FREE_DAY_WAKE_MIN;
-  if(onBreak && wake >= FREE_DAY_WAKE_MIN){
-    return {wakeMin:FREE_DAY_WAKE_MIN, bedMin:FREE_DAY_WAKE_MIN - state.sleep.hours*60, first:null, breakName:onBreak.name};
+  if(onBreak && wake >= state.sleep.breakWakeMin){
+    var breakWake = state.sleep.breakWakeMin;
+    return {wakeMin:breakWake, bedMin:breakWake - state.sleep.hours*60, first:null, breakName:onBreak.name};
   }
   // A late first commitment would mean a late bedtime, so bedtime stops at midnight and the wake-up
   // moves earlier to keep the same hours of sleep. Break days and free days keep their 9 AM wake-up.
@@ -5627,6 +5687,12 @@ function init(){
   document.getElementById("teamCard").addEventListener("click", function(ev){
     var teamBtn = ev.target.closest("[data-team]");
     if(teamBtn) setOnTeam(teamBtn.dataset.team==="yes");
+  });
+  document.getElementById("breaks").addEventListener("change", function(ev){
+    if(!ev.target.matches("[data-break-wake]")) return;
+    state.sleep.breakWakeMin = Number(ev.target.value);
+    saveSleep();
+    renderSchedule();
   });
   document.getElementById("breaks").addEventListener("click", function(ev){
     if(ev.target.closest("[data-break-open]")){
