@@ -1045,7 +1045,7 @@ footer.foot{
       <ul>
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
-        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off).</li>
+        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off).</li>
         <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app.</li>
       </ul>
       <h4>Fuel</h4>
@@ -1704,7 +1704,7 @@ function renderFinals(){
   el.innerHTML = '<h3>Finals</h3>'+
     '<p>After your last day of classes, classes and weekly homework stop (training stays). Each final blocks 3 hours on its day, and free gaps lead with studying for your next final.</p>'+
     '<div class="change-times finals-last-day"><label>Last day of classes<input type="date" data-finals-last-class value="'+(state.finals.lastClassDay || '')+'"></label></div>'+
-    rows+form+winterBreakOffer();
+    rows+form+winterBreakOffer()+newSemesterOffer();
 }
 
 // After the last final, a one-tap break from the next day to a last day you pick.
@@ -1718,6 +1718,60 @@ function winterBreakOffer(){
     '<div class="change-times"><label>Last day of break<input type="date" data-winter-to min="'+from+'"></label></div>'+
     '<p class="custom-error" role="alert"></p>'+
     '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-winter-start>Start winter break</button></div></div>';
+}
+
+/* New semester: after the last final, clear the semester's classes, study hall, finals, exams and
+   deadlines, picks and done marks, and the grocery list. Training, one-time events, breaks, your own
+   ideas, weight, foods you avoid, sleep and every setting stay. */
+var SEMESTER_TYPES = ["class", "studyhall"];
+var newSemesterConfirming = false;
+var newSemesterNote = "";
+
+function semesterCommitments(){
+  return state.commitments.filter(function(c){ return SEMESTER_TYPES.indexOf(c.type)>=0; });
+}
+
+// "5 classes and 1 study hall", leaving out a type with none.
+function semesterCountText(list){
+  var classes = list.filter(function(c){ return c.type==="class"; }).length, halls = list.length - classes;
+  var parts = [];
+  if(classes) parts.push(classes+' class'+(classes===1 ? '' : 'es'));
+  if(halls) parts.push(halls+' study hall'+(halls===1 ? '' : 's'));
+  return parts.join(' and ') || 'no classes';
+}
+
+function newSemesterOffer(){
+  if(!lastFinal()){
+    return newSemesterNote ? '<p class="finals-after new-semester-note" role="status"><b>New semester started.</b> '+newSemesterNote+'</p>' : '';
+  }
+  if(newSemesterConfirming){
+    return '<div class="finals-after new-semester"><p><b>Start a new semester?</b> This removes '+
+      semesterCountText(semesterCommitments())+', your finals, exams and deadlines, picks and done marks, and the grocery list. '+
+      'Practices, lifts, games and other training stay, and so do your weight, foods you avoid, sleep and settings. It can\u2019t be undone.</p>'+
+      '<div class="start-fresh-actions"><button type="button" class="btn danger" data-new-semester-yes>Yes, new semester</button>'+
+      '<button type="button" class="btn secondary" data-new-semester-cancel>Cancel</button></div></div>';
+  }
+  return '<div class="finals-after new-semester"><p>Done after finals? Clear this semester\u2019s classes and keep your training and settings.</p>'+
+    '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-new-semester>New semester</button></div></div>';
+}
+
+function startNewSemester(){
+  var semester = semesterCommitments();
+  var removed = semester.map(function(c){ return c.id; });
+  state.commitments = state.commitments.filter(function(c){ return removed.indexOf(c.id)<0; });
+  Object.keys(state.weekChanges).forEach(function(key){
+    if(removed.indexOf(key.split("|")[1])>=0) delete state.weekChanges[key];
+  });
+  state.finals = {lastClassDay:null, list:[]}; state.finalFormOpen = false;
+  state.exams = []; state.turnedIn = {};
+  state.mealPicks = {}; state.activityPicks = {}; state.weekPicks = {}; state.activityDone = {};
+  state.mealEaten = {}; state.gameFuelDone = {};
+  state.grocery = {own:[], checked:{}};
+  saveCommitments(); saveWeekChanges(); saveFinals(); saveExams(); saveGrocery();
+  [TURNED_IN_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, WEEK_PICKS_KEY, ACTIVITY_DONE_KEY, MEAL_EATEN_KEY, GAME_FUEL_KEY].forEach(function(key){ savePickMap(key, {}); });
+  newSemesterConfirming = false;
+  newSemesterNote = 'Removed '+semesterCountText(semester)+'. Add your new classes under Add a commitment above.';
+  renderFinals(); renderCommitList(); renderExamList(); renderSchedule();
 }
 
 function saveFinal(form){
@@ -1760,6 +1814,9 @@ document.getElementById("finals").addEventListener("click", function(ev){
   if(ev.target.closest("[data-final-cancel]")){ state.finalFormOpen = false; renderFinals(); }
   if(ev.target.closest("[data-final-save]")) saveFinal(ev.target.closest(".final-form"));
   if(ev.target.closest("[data-winter-start]")) startWinterBreak(ev.target.closest(".finals-after"));
+  if(ev.target.closest("[data-new-semester]")){ newSemesterConfirming = true; renderFinals(); }
+  if(ev.target.closest("[data-new-semester-cancel]")){ newSemesterConfirming = false; renderFinals(); }
+  if(ev.target.closest("[data-new-semester-yes]")) startNewSemester();
   var removeBtn = ev.target.closest("[data-final-remove]");
   if(removeBtn){
     state.finals.list = state.finals.list.filter(function(f){ return f.id!==removeBtn.dataset.finalRemove; });
