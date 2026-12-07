@@ -37,8 +37,10 @@ MEALS = {
     "Light Lunch": ["lunch"],
     "Dinner": ["dinner"],
 }
-# Diet labels shown in the app. Allergens aren't shown: check the Illinois app for those.
+# Diet labels, saved as tags. Every other trait is something a dish contains (Milk, Tree Nuts,
+# Pork…), saved under "contains" so the app can hide dishes someone avoids.
 DIET_TRAITS = {"Vegan": "vegan", "Vegetarian": "vegetarian", "Halal": "halal", "Kosher": "kosher"}
+NOT_CONTENTS = set(DIET_TRAITS) | {"Jain", "Sustainable Seafood"}
 
 
 def fetch_hall_day(option_id, date_text):
@@ -58,14 +60,15 @@ def menu_items(rows):
         course = row.get("Course") or ""
         if not name or course in SKIPPED_COURSES:
             continue
-        traits = (row.get("Traits") or "").split(",")
+        traits = [trait.strip() for trait in (row.get("Traits") or "").split(",") if trait.strip()]
         tags = [tag for trait, tag in DIET_TRAITS.items() if trait in traits]
+        contains = [trait for trait in traits if trait not in NOT_CONTENTS]
         for meal in MEALS.get(row.get("Meal"), []):
             if (name, meal) in seen:
                 continue
             seen.add((name, meal))
             items.append({"name": name, "station": row.get("ServingUnit") or "", "course": course,
-                          "meal": meal, "tags": tags})
+                          "meal": meal, "tags": tags, "contains": contains})
     return items
 
 

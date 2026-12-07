@@ -560,6 +560,14 @@ body.tour-open{padding-bottom:60vh;}
 .menu-source.is-real{color:var(--navy);}
 .menu-source a{color:var(--orange);}
 
+/* Food I avoid: allergens and diets that hide dishes on Fuel and Dining. */
+.avoid-box{margin-top:14px;border-top:2px solid var(--line);padding-top:10px;}
+.avoid-box summary{cursor:pointer;font-weight:700;font-size:15px;color:var(--navy);padding:4px 0;}
+.avoid-summary{font-weight:600;color:var(--ink-soft);margin-left:6px;}
+.avoid-label{margin:12px 0 6px;font-size:13px;font-weight:700;color:var(--ink);}
+.avoid-note{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--ink-soft);}
+.avoid-note:empty{display:none;}
+
 /* ============ DINING TAB ============ */
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px;}
 .filters select,.filters input{width:auto;min-width:150px;}
@@ -910,6 +918,14 @@ footer.foot{
       <p class="fuel-help">Each goal is your daily target split across 4 meals. Ballpark only — not individualized advice.</p>
       <p class="fuel-weight-message" id="fuel-weight-message" role="status"></p>
       <p class="fuel-change" id="fuel-change" aria-live="polite"></p>
+      <details class="avoid-box" id="avoidBox">
+        <summary>Food I avoid<span class="avoid-summary" id="avoidSummary"></span></summary>
+        <p class="avoid-label">Hide dishes that contain</p>
+        <div class="daypick" id="avoidAllergens"></div>
+        <p class="avoid-label">Only show dishes that are</p>
+        <div class="daypick" id="avoidDiets"></div>
+        <p class="fuel-help">Uses University Housing’s labels on Fuel and Dining. For a serious allergy, also check the Illinois app or ask dining staff.</p>
+      </details>
     </div>
 
     <div class="day-selector" id="fuelDaySelector"></div>
@@ -961,6 +977,7 @@ footer.foot{
       </select>
     </div>
 
+    <p class="avoid-note" id="diningAvoidNote" role="status"></p>
     <div id="diningDirectory"></div>
   </section>
 
@@ -1024,6 +1041,7 @@ footer.foot{
       <ul>
         <li><b>Grocery list:</b> snacks this week’s games, travel and snack picks need, plus your own items. Checks reset each Monday.</li>
         <li>Dining hall dishes for each meal gap, from that day’s real University Housing menus, updated every morning. Main dishes come first, taking turns between halls. Days with no real menu show example foods matched to a goal from your weight and training load (explained below).</li>
+        <li><b>Food I avoid</b> (under your weight): hides dishes that contain an allergen you tick, or that lack a diet label you tick, on Fuel and Dining, and says how many were hidden. Example foods have no labels, so they’re hidden too.</li>
       </ul>
       <h4>Recap</h4>
       <ul>
@@ -1203,6 +1221,7 @@ var state = {
   previousProfile: null,
   mealPicks: {},      // gap key ("Mon|300-360") -> picked food name
   menus: null,        // real dining menus from menus.json, or null until they load
+  avoid: {allergens:[], diets:[]}, // Food I avoid: allergen and diet ids
   expandedGaps: {},   // gap key -> true while "Show all options" is on
   selectedDay: null,  // day whose details are open on the Schedule tab, or null
   activityPicks: {},  // gap key -> picked idea name that repeats every week (separate from the meal pick)
@@ -3689,7 +3708,7 @@ var PLAN_TEXT_VERSION = 1;
 var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
-  return [STORAGE_KEY, PROFILE_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
+  return [STORAGE_KEY, PROFILE_KEY, AVOID_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
     SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
@@ -4035,6 +4054,8 @@ function realMenuItems(dateText){
       if(!item || typeof item.name!=="string" || !item.name) return;
       all.push({name:item.name, station:String(item.station || ""), course:String(item.course || ""),
         meal:item.meal, tags:Array.isArray(item.tags) ? item.tags.map(String) : [],
+        // null for menus saved before allergens were, so a filter treats them as unknown.
+        contains:Array.isArray(item.contains) ? item.contains.map(String) : null,
         hall:hall.nick, hallFull:hall.name, hallId:hall.id, real:true});
     });
   });
@@ -4062,6 +4083,86 @@ function shortDateLabel(dateText){
   if(dateText===dateTextOf(clockNow())) return "Today";
   return date.toLocaleDateString("en-US", {weekday:"short", month:"short", day:"numeric"});
 }
+
+/* Food I avoid: allergens hide dishes that contain them, and diets keep only dishes with that label.
+   Real menus carry University Housing's labels; the example foods have none, so with anything
+   chosen they're all hidden rather than shown unchecked. */
+var AVOID_KEY = STORAGE_PREFIX + "illini-playbook-avoid-v1";
+// [id, label, the menu's names for it]
+var AVOID_ALLERGENS = [["milk", "Milk", ["Milk"]], ["eggs", "Eggs", ["Eggs"]], ["peanuts", "Peanuts", ["Peanuts"]],
+  ["tree-nuts", "Tree nuts", ["Tree Nuts"]], ["gluten", "Wheat / gluten", ["Wheat", "Gluten"]], ["soy", "Soy", ["Soy"]],
+  ["fish", "Fish", ["Fish"]], ["shellfish", "Shellfish", ["Shellfish"]], ["sesame", "Sesame", ["Sesame"]],
+  ["pork", "Pork", ["Pork"]], ["alcohol", "Alcohol", ["Alcohol"]]];
+var AVOID_DIETS = REAL_MENU_TAG_FILTERS;
+
+function loadAvoid(){
+  state.avoid = {allergens:[], diets:[]};
+  try{
+    var saved = JSON.parse(localStorage.getItem(AVOID_KEY));
+    var known = function(list, choices){
+      return Array.isArray(list) ? list.filter(function(id){ return choices.some(function(c){ return c[0]===id; }); }) : [];
+    };
+    if(saved && typeof saved==="object"){
+      state.avoid = {allergens:known(saved.allergens, AVOID_ALLERGENS), diets:known(saved.diets, AVOID_DIETS)};
+    }
+  }catch(e){ /* storage unavailable or unreadable: avoid nothing */ }
+}
+function saveAvoid(){
+  try{ localStorage.setItem(AVOID_KEY, JSON.stringify(state.avoid)); }
+  catch(e){ /* storage unavailable: the choices still hold until the app closes */ }
+}
+
+function avoidOn(){ return state.avoid.allergens.length + state.avoid.diets.length > 0; }
+
+// "milk, tree nuts, vegan only"
+function avoidText(){
+  var names = function(ids, choices){
+    return choices.filter(function(c){ return ids.indexOf(c[0]) >= 0; }).map(function(c){ return c[1].toLowerCase(); });
+  };
+  return names(state.avoid.allergens, AVOID_ALLERGENS)
+    .concat(names(state.avoid.diets, AVOID_DIETS).map(function(d){ return d+" only"; })).join(", ");
+}
+
+function fitsAvoid(it){
+  if(!avoidOn()) return true;
+  if(!it.real || !it.contains) return false;
+  var hasAllergen = AVOID_ALLERGENS.some(function(a){
+    return state.avoid.allergens.indexOf(a[0]) >= 0 && a[2].some(function(name){ return it.contains.indexOf(name) >= 0; });
+  });
+  return !hasAllergen && state.avoid.diets.every(function(diet){ return it.tags.indexOf(diet) >= 0; });
+}
+
+// What a list shows once avoided dishes are hidden, or why it's empty.
+function avoidedNote(hiddenCount, isReal){
+  if(!avoidOn()) return "";
+  if(!isReal) return "Example foods have no allergen labels, so none are shown. "+
+    '<a href="'+OFFICIAL_MENUS_URL+'" target="_blank" rel="noopener">See the official menus</a>';
+  return hiddenCount ? hiddenCount+(hiddenCount===1 ? " dish" : " dishes")+" hidden for "+escapeHtml(avoidText())+"." : "";
+}
+
+function renderAvoidChoices(){
+  var box = function(choices, chosen, kind){
+    return choices.map(function(c){
+      return '<label><input type="checkbox" data-avoid="'+kind+'" value="'+c[0]+'"'+(chosen.indexOf(c[0]) >= 0 ? ' checked' : '')+'> '+c[1]+'</label>';
+    }).join("");
+  };
+  document.getElementById("avoidAllergens").innerHTML = box(AVOID_ALLERGENS, state.avoid.allergens, "allergens");
+  document.getElementById("avoidDiets").innerHTML = box(AVOID_DIETS, state.avoid.diets, "diets");
+  document.getElementById("avoidSummary").textContent = avoidOn() ? "· "+avoidText() : "";
+}
+
+document.getElementById("avoidBox").addEventListener("change", function(ev){
+  var input = ev.target.closest("input[data-avoid]");
+  if(!input) return;
+  var list = state.avoid[input.dataset.avoid];
+  var at = list.indexOf(input.value);
+  if(input.checked && at < 0) list.push(input.value);
+  if(!input.checked && at >= 0) list.splice(at, 1);
+  saveAvoid();
+  document.getElementById("avoidSummary").textContent = avoidOn() ? "· "+avoidText() : "";
+  renderFuel();
+  renderDirectory();
+});
 
 // Real menus on Fuel and Dining say where they're from; examples say so and link to the real ones.
 function renderMenuSource(el, isReal, dayName){
@@ -4100,7 +4201,7 @@ function goalDistance(item, goal){
 var SUGGESTIONS_SHOWN = 3;
 
 function suggestFor(gap, classification, goal, dateText){
-  return rankedFoodsFor(gap, classification, goal, dateText).slice(0, SUGGESTIONS_SHOWN);
+  return rankedFoodsFor(gap, classification, goal, dateText).filter(fitsAvoid).slice(0, SUGGESTIONS_SHOWN);
 }
 
 // Every food for this gap's meal, best match first (the top few are the suggestions). With a real
@@ -4290,7 +4391,9 @@ function renderFuel(){
   el.innerHTML = gaps.map(function(gap, idx){
     var key = gapKeys[idx];
     var cls = classifyGap(gap, dayEvents);
-    var ranked = rankedFoodsFor(gap, cls, goal, dateText);
+    var everyFood = rankedFoodsFor(gap, cls, goal, dateText);
+    var ranked = everyFood.filter(fitsAvoid);
+    var avoidHtml = '<p class="avoid-note">'+avoidedNote(everyFood.length - ranked.length, realMenu)+'</p>';
     var items = ranked.slice(0, SUGGESTIONS_SHOWN);
     var itemsBefore = goalBefore ? suggestFor(gap, cls, goalBefore, dateText) : items;
     var namesBefore = itemsBefore.map(function(it){ return it.name; });
@@ -4316,7 +4419,8 @@ function renderFuel(){
         '<button type="button" class="pick-btn'+(isPicked?' is-picked':'')+'" data-pick="'+escapeAttr(key)+'" data-food="'+escapeAttr(it.name)+'" aria-pressed="'+isPicked+'">'+
           (isPicked ? 'Picked \u2713 (tap to undo)' : 'Pick this')+'</button>'+
         '</div>';
-    }).join("") : '<p class="empty-note">No matches.</p>';
+    }).join("") : avoidOn() && !realMenu ? '' :
+      '<p class="empty-note">'+(avoidOn() ? 'Nothing on this menu fits what you avoid.' : 'No matches.')+'</p>';
     var moreHtml = ranked.length > SUGGESTIONS_SHOWN
       ? '<div class="more-row"><button type="button" class="pick-btn" data-more="'+escapeAttr(key)+'">'+
           (expanded ? 'Show top '+SUGGESTIONS_SHOWN+' only' : 'Show all options ('+ranked.length+')')+'</button></div>'
@@ -4327,7 +4431,7 @@ function renderFuel(){
     return '<details class="acc gap-card" data-gap="'+escapeAttr(key)+'"'+(isOpen?' open':'')+'>'+
       '<summary><span class="label tagpill '+labelCls+'" style="font-size:16px;padding:4px 10px;">'+cls.label+'</span>'+
       '<span class="window">'+minToClock(gap.start)+' \u2013 '+minToClock(gap.end)+'</span>'+pickedNote+'<span class="chev">\u2304</span></summary>'+
-      '<div class="acc-body suggest-grid" style="padding-top:0;">'+goalHtml+foodHtml+moreHtml+'</div>'+
+      '<div class="acc-body suggest-grid" style="padding-top:0;">'+goalHtml+avoidHtml+foodHtml+moreHtml+'</div>'+
       '</details>';
   }).join("");
   renderFuelChange(goal, changedCount, shownCount);
@@ -4449,6 +4553,7 @@ function renderProfileInputs(){
   document.getElementById("c-load").value = state.profile.load;
   document.getElementById("fuel-weight-message").textContent =
     state.profile.weight===null ? "Enter your weight to see a goal for each meal." : "";
+  renderAvoidChoices();
 }
 
 function applyWeightText(text, load){
@@ -4517,12 +4622,14 @@ function renderDirectory(){
     realItems ? (shortDateLabel(dayFilter)==="Today" ? "today" : shortDateLabel(dayFilter)) : null);
 
   var halls = DINING_HALLS.filter(function(h){ return hallFilter==="all" || h.id===hallFilter; });
-  var html = "";
+  var html = "", hiddenCount = 0;
   halls.forEach(function(h){
     var hallItems = realItems ? realItems.filter(function(it){ return it.hallId===h.id; }) : h.items;
-    var items = hallItems.filter(function(it){
+    var matching = hallItems.filter(function(it){
       return (mealFilter==="all" || it.meal===mealFilter) && (tagFilter==="all" || it.tags.indexOf(tagFilter)!==-1);
     });
+    var items = matching.filter(fitsAvoid);
+    hiddenCount += matching.length - items.length;
     if(items.length===0) return;
     var openAttr = hallFilter!=="all" ? " open" : "";
     html += '<details class="acc"'+openAttr+'><summary><span class="hall-name">'+h.name+' <span class="addr">'+h.addr+'</span></span><span class="chev">\u2304</span></summary>';
@@ -4534,7 +4641,8 @@ function renderDirectory(){
     });
     html += '</div></details>';
   });
-  el.innerHTML = html || '<p class="empty-note">No matches.</p>';
+  document.getElementById("diningAvoidNote").innerHTML = avoidedNote(hiddenCount, !!realItems);
+  el.innerHTML = html || (avoidOn() && !realItems ? '' : '<p class="empty-note">No matches.</p>');
 }
 ["filterDay","filterHall","filterMeal","filterTag"].forEach(function(id){
   document.getElementById(id).addEventListener("change", renderDirectory);
@@ -4617,6 +4725,7 @@ function loadSavedPlan(){
   loadCommitments();
   state.profile = {weight:null, load:"hard"};
   loadProfile();
+  loadAvoid();
   loadMealPicks();
   loadActivityPicks();
   loadWeekPicks();
