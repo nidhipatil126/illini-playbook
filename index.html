@@ -415,6 +415,10 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .type-other{background:#6B6F7A;color:#fff;}
 .type-final{background:#9B1B30;color:#fff;}
 .finals-last-day{margin:10px 0 4px;}
+.final-goal{display:flex;align-items:center;gap:8px;margin:6px 0 0;font-size:12.5px;font-weight:700;text-transform:none;}
+.final-goal select{width:auto;min-width:90px;padding:4px 8px;font-size:14px;}
+.final-goals{margin-top:12px;}
+.behind{color:var(--danger);font-weight:700;}
 .finals-after{margin-top:14px;border-top:2px solid var(--line);padding-top:10px;}
 .type-lift{background:#8E2F14;color:#fff;}
 .type-game{background:#8A6100;color:#fff;}
@@ -1564,6 +1568,13 @@ var FINALS_KEY = STORAGE_PREFIX + "illini-playbook-finals-v1";
 var FINAL_MIN = 180;
 var MAX_FINAL_NAME = 40;
 var LAST_MINUTE = 23*60 + 59;
+// Study goals: hours a final needs. With one, "Study for" shows up to GOAL_STUDY_DAYS_BEFORE days
+// before it, a study block counts the whole gap up to FINAL_STUDY_MAX_MIN, and Next up says when it's
+// behind an even pace from the day the goal was set.
+var STUDY_GOAL_CHOICES = [0, 2, 4, 6, 8, 10, 12, 15, 20];
+var GOAL_STUDY_DAYS_BEFORE = 14;
+var FINAL_STUDY_MAX_MIN = 120;
+var BEHIND_SLACK_MIN = 30;
 
 function loadFinals(){
   state.finals = {lastClassDay:null, list:[]};
@@ -1577,6 +1588,10 @@ function loadFinals(){
   state.finals.list = Array.isArray(saved.list) ? saved.list.filter(function(f){
     return f && typeof f.id==="string" && typeof f.course==="string" && f.course && isDateText(f.date) &&
       f.date >= oldest && /^\d{2}:\d{2}$/.test(f.start) && typeof f.room==="string";
+  }).map(function(f){
+    f.hours = STUDY_GOAL_CHOICES.indexOf(f.hours) > 0 ? f.hours : 0;
+    f.goalFrom = isDateText(f.goalFrom) ? f.goalFrom : null;
+    return f;
   }) : [];
 }
 function saveFinals(){
@@ -1600,8 +1615,49 @@ function finalEnd(f){ return Math.min(toMin(f.start) + FINAL_MIN, LAST_MINUTE); 
 // Finals as exams, so they share the exams' study ideas, day tags and Next up countdown.
 function finalsAsExams(){
   return state.finals.list.map(function(f){
-    return {id:f.id, name:finalTitle(f), date:f.date, kind:"exam", time:f.start, final:true};
+    return {id:f.id, name:finalTitle(f), date:f.date, kind:"exam", time:f.start, final:true,
+      goalMin:(f.hours || 0)*60, goalFrom:f.goalFrom};
   });
+}
+
+// How much one study block counts: the gap, up to 2h for a final or 1h for other exams.
+function studyBlockMinutes(exam, gapMin){ return Math.min(exam.final ? FINAL_STUDY_MAX_MIN : EXAM_STUDY_MIN, gapMin); }
+
+// Study for one exam marked done, in every week. Done marks are saved as "date|day|start-end|idea".
+function studyDoneMinutes(exam){
+  var suffix = "|"+EXAM_STUDY_PREFIX+exam.id;
+  return Object.keys(state.activityDone).reduce(function(total, done){
+    if(!state.activityDone[done] || done.slice(-suffix.length)!==suffix) return total;
+    var parts = done.split("|");
+    return total + studyBlockMinutes(exam, gapMinutesFromKey(parts[1]+"|"+parts[2]));
+  }, 0);
+}
+
+function daysBetween(fromText, toText){ return Math.round((dateFromText(toText) - dateFromText(fromText))/DAY_MS); }
+
+// Each final still ahead with a study goal: time done and left, days left, and whether it's behind
+// an even pace (8h over 8 days means 4h by day 4), with half an hour of slack.
+function finalGoals(todayText){
+  return finalsAsExams().filter(function(x){ return x.goalMin && x.date >= todayText; })
+    .sort(function(a, b){ return a.date<b.date ? -1 : a.date>b.date ? 1 : toMin(a.time) - toMin(b.time); })
+    .map(function(x){
+      var done = studyDoneMinutes(x);
+      var daysLeft = daysBetween(todayText, x.date);
+      var from = x.goalFrom && x.goalFrom < x.date ? x.goalFrom : todayText;
+      var total = Math.max(1, daysBetween(from, x.date));
+      var passed = Math.min(total, Math.max(0, daysBetween(from, todayText)));
+      var expected = x.goalMin*passed/total;
+      return {exam:x, done:done, left:Math.max(0, x.goalMin - done), daysLeft:daysLeft,
+        behind:daysLeft > 0 && done < x.goalMin && done + BEHIND_SLACK_MIN < expected};
+    });
+}
+
+function daysLeftText(days){ return days===0 ? "today" : days===1 ? "tomorrow" : days+" days left"; }
+
+function studyGoalOptions(hours){
+  return STUDY_GOAL_CHOICES.map(function(h){
+    return '<option value="'+h+'"'+(h===hours ? ' selected' : '')+'>'+(h ? h+'h' : 'None')+'</option>';
+  }).join("");
 }
 function allExams(){ return state.exams.concat(finalsAsExams()); }
 
@@ -1624,7 +1680,9 @@ function renderFinals(){
     return '<div class="commit-row">'+
       '<div class="swatch type-final"></div>'+
       '<div class="info"><b>'+escapeHtml(finalTitle(f))+'</b><div class="meta">'+shortDate(f.date)+' · '+
-        minToClock(toMin(f.start))+'–'+minToClock(finalEnd(f))+(f.room ? ' · '+escapeHtml(f.room) : '')+'</div></div>'+
+        minToClock(toMin(f.start))+'–'+minToClock(finalEnd(f))+(f.room ? ' · '+escapeHtml(f.room) : '')+'</div>'+
+        '<label class="final-goal">Study goal <select data-final-hours="'+escapeAttr(f.id)+'" aria-label="Study goal for '+escapeAttr(finalTitle(f))+'">'+
+          studyGoalOptions(f.hours || 0)+'</select></label></div>'+
       '<div class="actions"><button class="icon" data-final-remove="'+escapeAttr(f.id)+'" style="color:var(--danger);" aria-label="Remove '+escapeAttr(finalTitle(f))+'">Remove</button></div>'+
       '</div>';
   }).join("")+'</div>' : '';
@@ -1636,6 +1694,7 @@ function renderFinals(){
           '<label>Starts<input type="time" data-final-start></label>'+
         '</div>'+
         '<label class="full">Room (optional)<input type="text" data-final-room maxlength="'+MAX_FINAL_NAME+'" placeholder="Foellinger Auditorium"></label>'+
+        '<label class="full">Study goal (optional)<select data-final-new-hours>'+studyGoalOptions(0)+'</select></label>'+
         '<p class="custom-error" role="alert"></p>'+
         '<div class="change-actions"><button type="button" class="btn" data-final-save>Add</button>'+
         '<button type="button" class="btn secondary" data-final-cancel>Cancel</button></div>'+
@@ -1669,7 +1728,9 @@ function saveFinal(form){
   if(!course){ error.textContent = "Add the course."; return; }
   if(!isDateText(date)){ error.textContent = "Pick the final’s date."; return; }
   if(!/^\d{2}:\d{2}$/.test(start)){ error.textContent = "Enter when it starts."; return; }
-  state.finals.list.push({id:uid(), course:course, date:date, start:start, room:room});
+  var hours = +form.querySelector("[data-final-new-hours]").value || 0;
+  state.finals.list.push({id:uid(), course:course, date:date, start:start, room:room,
+    hours:hours, goalFrom:hours ? dateTextOf(clockNow()) : null});
   saveFinals();
   state.finalFormOpen = false;
   renderFinals();
@@ -1705,6 +1766,16 @@ document.getElementById("finals").addEventListener("click", function(ev){
   }
 });
 document.getElementById("finals").addEventListener("change", function(ev){
+  var goal = ev.target.closest("[data-final-hours]");
+  if(goal){
+    var final = state.finals.list.filter(function(f){ return f.id===goal.dataset.finalHours; })[0];
+    if(!final) return;
+    final.hours = +goal.value || 0;
+    final.goalFrom = final.hours ? dateTextOf(clockNow()) : null;
+    saveFinals();
+    renderSchedule();
+    return;
+  }
   var input = ev.target.closest("[data-finals-last-class]");
   if(!input) return;
   state.finals.lastClassDay = isDateText(input.value) ? input.value : null;
@@ -2059,7 +2130,9 @@ var EXAM_STUDY_MIN = 60;
 function examsInWindow(dateText){
   return allExams().map(function(x){ return {exam:x, days:daysUntilDue(x, dateText)}; })
     .filter(function(x){
-      return x.days>=0 && (x.exam.final && classesOver(dateText) || x.days<=(x.exam.weekly ? WEEKLY_STUDY_DAYS_BEFORE : STUDY_FIRST_DAYS_BEFORE));
+      if(x.days < 0) return false;
+      if(x.exam.final && (classesOver(dateText) || (x.exam.goalMin && x.days <= GOAL_STUDY_DAYS_BEFORE))) return true;
+      return x.days <= (x.exam.weekly ? WEEKLY_STUDY_DAYS_BEFORE : STUDY_FIRST_DAYS_BEFORE);
     })
     .sort(function(a,b){ return a.days-b.days; });
 }
@@ -2075,7 +2148,7 @@ function examStudyIdea(key, examId, weeksBack){
   var match = examsInWindow(dateText).find(function(x){ return x.exam.id===examId; });
   if(!match) return null;
   return {value:EXAM_STUDY_PREFIX+examId, examId:examId, name:(match.exam.weekly ? "Work on " : "Study for ")+match.exam.name,
-    minutes:Math.min(EXAM_STUDY_MIN, gapMinutesFromKey(key)), group:"study"};
+    minutes:studyBlockMinutes(match.exam, gapMinutesFromKey(key)), group:"study"};
 }
 
 function ideaValue(idea){ return idea.value || idea.name; }
@@ -2567,9 +2640,23 @@ function examPrep(){
   });
 }
 
+// Finals with a study goal: studied so far, of the goal, and days left.
+function finalGoalsTable(){
+  var goals = finalGoals(dateTextOf(clockNow()));
+  if(!goals.length) return "";
+  return '<div class="grid-scroll"><table class="recap-table final-goals"><thead><tr><th>Study goal</th><th>Studied</th><th>Left</th></tr></thead><tbody>'+
+    goals.map(function(g){
+      return '<tr><td><b>'+escapeHtml(g.exam.name)+'</b> <small>('+shortDate(g.exam.date)+')</small></td>'+
+        '<td>'+hoursText(g.done)+' of '+hoursText(g.exam.goalMin)+'</td>'+
+        '<td>'+(g.left ? lengthText(g.left)+', '+daysLeftText(g.daysLeft) : 'Goal met')+(g.behind ? ' <span class="behind">Behind</span>' : '')+'</td></tr>';
+    }).join("")+'</tbody></table></div>';
+}
+
 function renderExamPrep(){
   var el = document.getElementById("recapExams");
   var prep = examPrep();
+  var goalsHtml = finalGoalsTable();
+  if(!prep.length && goalsHtml){ el.innerHTML = goalsHtml; return; }
   if(!prep.length){
     el.innerHTML = '<p class="recap-note">No exams or deadlines coming up this week. Add one on the Add tab, and “Study for …” shows up in the gaps the 3 days before.</p>';
     return;
@@ -2579,7 +2666,7 @@ function renderExamPrep(){
       var when = p.exam.weekly ? dueText(p.exam) : (p.thisWeek ? DAYS[(new Date(dateFromText(p.exam.date)).getDay()+6)%7] : shortDate(p.exam.date))+timeText(p.exam);
       return '<tr><td><b>'+escapeHtml(p.exam.name)+'</b> <small>('+EXAM_KINDS[p.exam.kind]+' '+when+')</small></td>'+
         '<td>'+hoursText(p.planned)+'</td><td>'+hoursText(p.done)+'</td></tr>';
-    }).join("")+'</tbody></table></div>';
+    }).join("")+'</tbody></table></div>'+goalsHtml;
 }
 
 function hoursText(mins){ return mins ? lengthText(mins) : "0h"; }
@@ -3164,6 +3251,7 @@ function nextUpLines(byDay, now){
   var timer = timerLine();
   if(timer) lines.push(timer);
   lines.push(dueTodayLines(dateTextOf(now), minute));
+  lines.push(studyBehindLine(dateTextOf(now)));
   var backLine = backFromBreakLine(byDay, day, now);
   if(backLine) lines.push(backLine);
   var current = events.find(function(e){ return e.startMin<=minute && minute<e.endMin; });
@@ -3350,6 +3438,28 @@ function markTurnedIn(date, examId){
   state.turnedIn[date+"|"+examId] = true;
   savePickMap(TURNED_IN_KEY, state.turnedIn);
   renderSchedule();
+}
+
+// The nearest final that's behind its study goal, with a Plan button for the next day it can be studied.
+function studyBehindLine(todayText){
+  var behind = finalGoals(todayText).filter(function(g){ return g.behind; })[0];
+  if(!behind) return "";
+  return '<p class="sleep-line due-line"><b>'+escapeHtml(behind.exam.name)+':</b> '+lengthText(behind.left)+' to go, '+
+    daysLeftText(behind.daysLeft)+' <button type="button" class="pick-btn" data-plan-study="'+escapeAttr(behind.exam.id)+'">Plan</button></p>';
+}
+
+// Opens the first day from now (this week) with a free gap that offers studying for this exam.
+function planStudy(examId){
+  var now = clockNow();
+  var today = DAYS[(now.getDay()+6)%7];
+  var minute = now.getHours()*60 + now.getMinutes();
+  var byDay = expandByDay();
+  var day = DAYS.slice(DAYS.indexOf(today)).filter(function(d){
+    return findGaps(byDay[d]).some(function(g){
+      return (d!==today || g.end > minute) && gapIdeas(gapKey(d, g), g, byDay[d], dateOfThisWeek(d), 0).ideas.some(function(i){ return i.examId===examId; });
+    });
+  })[0];
+  planDay(day || today);
 }
 
 function dueTodayLines(date, minute){
@@ -4969,6 +5079,8 @@ function init(){
     if(ev.target.closest("[data-plan-ahead]")) planNextWeek();
     var tomorrowBtn = ev.target.closest("[data-plan-tomorrow]");
     if(tomorrowBtn){ if(tomorrowBtn.hasAttribute("data-next-week")) planNextWeek(); else planDay(tomorrowBtn.dataset.planTomorrow); }
+    var studyBtn = ev.target.closest("[data-plan-study]");
+    if(studyBtn) planStudy(studyBtn.dataset.planStudy);
     var turnedInBtn = ev.target.closest("[data-turned-in]");
     if(turnedInBtn) markTurnedIn(turnedInBtn.dataset.turnedInDate, turnedInBtn.dataset.turnedIn);
     var timerStartBtn = ev.target.closest("[data-timer-start]");
