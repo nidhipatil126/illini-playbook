@@ -191,6 +191,14 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 }
 
 /* The open day's details: display only, so flat. */
+.finals-strip{border:2px solid var(--ink);border-left:8px solid #9B1B30;background:var(--day-tile, var(--surface));
+  padding:12px 16px;margin:-14px 0 30px;box-shadow:var(--shadow);font-size:15px;}
+.finals-strip ol{list-style:none;margin:0;padding:0;}
+.finals-strip li{display:flex;gap:12px;align-items:baseline;padding:6px 0;border-top:1px solid var(--line);}
+.finals-strip li:first-child{border-top:0;}
+.finals-strip .when{flex:none;width:92px;font-weight:800;font-size:13.5px;}
+.finals-strip li.is-today .when{color:#9B1B30;}
+.finals-strip small{display:block;color:var(--ink-soft);font-size:13px;}
 .next-up{border:2px solid var(--ink);border-left:8px solid var(--orange);background:var(--day-tile, var(--surface));
   padding:12px 16px;margin:0 0 30px;box-shadow:var(--shadow);font-size:15px;}
 /* "Add to your home screen" tip, on phone browsers only. */
@@ -210,7 +218,7 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .slump-note{margin-top:2px;font-size:12.5px;font-weight:700;color:var(--orange-2);font-style:normal;}
 .day-wake{margin:0 0 10px;font-size:14px;font-weight:700;color:var(--navy);}
 .day-wake small{font-weight:400;color:var(--ink-soft);}
-.next-up h3{margin:0 0 8px;font-size:12px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--ink-soft);}
+.next-up h3, .finals-strip h3{margin:0 0 8px;font-size:12px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--ink-soft);}
 .next-up p{margin:0 0 4px;}
 .next-up .sub{margin:0 0 6px 16px;font-size:13.5px;color:var(--ink-soft);}
 .next-up .sub b{color:var(--ink);}
@@ -783,6 +791,7 @@ footer.foot{
 
     <div id="installTip"></div>
     <div id="nextUp"></div>
+    <div id="finalsStrip"></div>
     <div id="weekSwitch"></div>
     <div id="weekAhead"></div>
     <div class="snapshot" id="snapshot"></div>
@@ -1059,7 +1068,7 @@ footer.foot{
       <ul>
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
-        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off).</li>
+        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off). From 2 weeks before your first final, a Finals strip under Next up lists every final still ahead with how many days until each.</li>
         <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
       </ul>
       <h4>Fuel</h4>
@@ -3968,6 +3977,7 @@ function renderSchedule(){
   var weeksBack = state.weekAhead ? -1 : 0;
   var byDay = expandByDay(weeksBack);
   renderNextUp(state.weekAhead ? expandByDay() : byDay);
+  renderFinalsStrip();
   renderWeekSwitch();
   renderWeekAhead(byDay);
   renderSnapshot(byDay, weeksBack);
@@ -3978,6 +3988,33 @@ function renderSchedule(){
 
 /* Week ahead: next week's schedule, with breaks, travel and exams, to look at before it starts.
    Picks and check-offs stay on this week. */
+/* Finals at a glance: from 2 weeks before the first final until the last one ends, a strip under
+   Next up lists each final still ahead in order, with its date, time, room and days until it. */
+var FINALS_STRIP_DAYS_BEFORE = 14;
+
+function finalsAhead(todayText, minute){
+  return finalsInOrder().filter(function(f){
+    return f.date > todayText || (f.date===todayText && finalEnd(f) > minute);
+  });
+}
+
+function daysUntilText(days){ return days===0 ? "Today" : days===1 ? "Tomorrow" : "In "+days+" days"; }
+
+function renderFinalsStrip(){
+  var el = document.getElementById("finalsStrip");
+  var now = clockNow(), today = dateTextOf(now);
+  var ahead = finalsAhead(today, now.getHours()*60 + now.getMinutes());
+  var first = finalsInOrder()[0];
+  if(!ahead.length || daysBetween(today, first.date) > FINALS_STRIP_DAYS_BEFORE){ el.innerHTML = ""; return; }
+  el.innerHTML = '<div class="finals-strip" role="region" aria-label="Finals"><h3>Finals \u00b7 '+ahead.length+' to go</h3><ol>'+
+    ahead.map(function(f){
+      var days = daysBetween(today, f.date);
+      return '<li class="'+(days===0 ? 'is-today' : '')+'"><span class="when">'+daysUntilText(days)+'</span>'+
+        '<span><b>'+escapeHtml(finalTitle(f))+'</b><small>'+shortDate(f.date)+' \u00b7 '+minToClock(toMin(f.start))+
+        (f.room ? ' \u00b7 '+escapeHtml(f.room) : '')+'</small></span></li>';
+    }).join("")+'</ol></div>';
+}
+
 function renderWeekSwitch(){
   document.getElementById("weekSwitch").innerHTML = '<div class="week-switch"><span class="repeat-switch" role="group" aria-label="Which week">'+
     '<button type="button" data-week-ahead="no" aria-pressed="'+!state.weekAhead+'">This week</button>'+
