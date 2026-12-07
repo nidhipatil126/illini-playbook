@@ -555,6 +555,10 @@ body.tour-open{padding-bottom:60vh;}
 .fuel-note{
   border:2px dashed var(--line);padding:12px 14px;font-size:13px;color:var(--ink-soft);margin-top:18px;
 }
+/* Says whether the dishes below are the real menu or examples. */
+.menu-source{margin:0 0 14px;font-size:13.5px;font-weight:600;color:var(--ink-soft);}
+.menu-source.is-real{color:var(--navy);}
+.menu-source a{color:var(--orange);}
 
 /* ============ DINING TAB ============ */
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px;}
@@ -909,15 +913,16 @@ footer.foot{
     </div>
 
     <div class="day-selector" id="fuelDaySelector"></div>
+    <p class="menu-source" id="fuelMenuSource" role="status"></p>
     <div id="gapResults"></div>
 
-    <div class="fuel-note">Under 20 min isn't shown. Menus are samples — check the Illinois app for the day's actual offerings.</div>
+    <div class="fuel-note">Gaps under 20 min aren't shown.</div>
   </section>
 
   <!-- ============ DINING TAB ============ -->
   <section class="tab" id="tab-dining">
     <h2 class="section-title">Dining hall directory</h2>
-    <p class="section-sub">Sample menus, all four halls. Not live — check the Illinois app.</p>
+    <p class="menu-source" id="diningMenuSource" role="status"></p>
 
     <details class="acc">
       <summary>Fueling targets<span class="chev">⌄</span></summary>
@@ -943,21 +948,16 @@ footer.foot{
     </details>
 
     <div class="filters">
-      <select id="filterHall"><option value="all">All halls</option></select>
-      <select id="filterMeal">
+      <select id="filterDay" aria-label="Day"></select>
+      <select id="filterHall" aria-label="Hall"><option value="all">All halls</option></select>
+      <select id="filterMeal" aria-label="Meal">
         <option value="all">All meals</option>
         <option value="breakfast">Breakfast</option>
         <option value="lunch">Lunch</option>
         <option value="dinner">Dinner</option>
       </select>
-      <select id="filterTag">
+      <select id="filterTag" aria-label="Tag">
         <option value="all">Any tag</option>
-        <option value="high-protein">High protein</option>
-        <option value="pre-workout">Pre-workout</option>
-        <option value="recovery">Recovery</option>
-        <option value="vegetarian">Vegetarian</option>
-        <option value="vegan">Vegan</option>
-        <option value="gluten-free">Gluten-free</option>
       </select>
     </div>
 
@@ -1023,7 +1023,7 @@ footer.foot{
       <h4>Fuel</h4>
       <ul>
         <li><b>Grocery list:</b> snacks this week’s games, travel and snack picks need, plus your own items. Checks reset each Monday.</li>
-        <li>Dining hall foods for each meal gap, matched to a goal from your weight and training load (explained below).</li>
+        <li>Dining hall dishes for each meal gap, from that day’s real University Housing menus, updated every morning. Main dishes come first, taking turns between halls. Days with no real menu show example foods matched to a goal from your weight and training load (explained below).</li>
       </ul>
       <h4>Recap</h4>
       <ul>
@@ -1052,16 +1052,16 @@ footer.foot{
 
     <div class="info-section">
       <h3>3. How the 3 foods are picked</h3>
-      <p>Each food gets a score for how far it is from your meal goal:</p>
+      <p>Real menus list dishes but not nutrition, so with a real menu the goal is a guide: pair an entree with a protein. The example foods have rough numbers, so each one gets a score for how far it is from your meal goal:</p>
       <code class="info-formula">score = |food protein − goal protein| ÷ goal protein + |food carbs − goal carbs| ÷ goal carbs</code>
       <p>The 3 lowest scores are shown. Dividing by the goal makes protein and carbs count equally. Foods that change when your goal changes are marked <b>New</b>.</p>
-      <p><b>Not counted:</b> fat, calories, sex, body type, goals like cutting, and allergies. Every meal gets the same goal, and menus are samples.</p>
+      <p><b>Not counted:</b> fat, calories, sex, body type, goals like cutting, and allergies. Every meal gets the same goal.</p>
     </div>
   </section>
 
 </div>
 
-<footer class="foot">Illini Playbook · Not affiliated with University Housing · Menu figures are illustrative.</footer>
+<footer class="foot">Illini Playbook · Not affiliated with University Housing · Menus from University Housing’s public menu page · Example foods’ figures are illustrative.</footer>
 
 <script>
 (function(){
@@ -1087,7 +1087,7 @@ var TYPE_META = {
   other:{label:"Other", cls:"type-other"}
 };
 
-// Sample dining hall data — illustrative nutrition figures for planning only.
+// Example dining hall foods with illustrative nutrition figures, shown on days with no real menu.
 var DINING_HALLS = [
   {
     id:"ike", name:"Ikenberry Dining Center", nick:"The Ike",
@@ -1202,6 +1202,7 @@ var state = {
   profile: {weight:null, load:"hard"},
   previousProfile: null,
   mealPicks: {},      // gap key ("Mon|300-360") -> picked food name
+  menus: null,        // real dining menus from menus.json, or null until they load
   expandedGaps: {},   // gap key -> true while "Show all options" is on
   selectedDay: null,  // day whose details are open on the Schedule tab, or null
   activityPicks: {},  // gap key -> picked idea name that repeats every week (separate from the meal pick)
@@ -3980,10 +3981,95 @@ function allDiningItems(){
   var all = [];
   DINING_HALLS.forEach(function(hall){
     hall.items.forEach(function(item){
-      all.push(Object.assign({hall:hall.nick, hallFull:hall.name}, item));
+      all.push(Object.assign({hall:hall.nick, hallFull:hall.name, hallId:hall.id}, item));
     });
   });
   return all;
+}
+
+/* Real dining menus. Each morning a GitHub Actions job in the public repo saves the next week of
+   University Housing menus to menus.json (see menus/fetch_menus.py), because the app can't read the
+   university's menu service directly. The app loads menus.json at start-up and keeps the last copy
+   for offline use. Real menus list dishes but no nutrition, so the example foods in DINING_HALLS are
+   shown only on days with no real menu. */
+var MENUS_URL = IS_TEST_COPY ? "../menus.json" : "menus.json";
+var MENUS_CACHE_KEY = STORAGE_PREFIX + "illini-playbook-menus-v1";
+var OFFICIAL_MENUS_URL = "https://web.housing.illinois.edu/diningmenus";
+// Dishes suggested for a meal gap, in this order; the Dining tab lists every dish.
+var MEAL_COURSES = ["Entrees", "Proteins", "Soups", "Salads & Salad Bar", "Cereals"];
+var REAL_MENU_TAG_FILTERS = [["vegetarian", "Vegetarian"], ["vegan", "Vegan"], ["halal", "Halal"], ["kosher", "Kosher"]];
+
+function validMenus(data){
+  return data && typeof data==="object" && data.days && typeof data.days==="object" ? data : null;
+}
+
+function loadCachedMenus(){
+  try{ state.menus = validMenus(JSON.parse(localStorage.getItem(MENUS_CACHE_KEY))); }
+  catch(e){ state.menus = null; /* storage unavailable or unreadable: use the examples until menus load */ }
+}
+
+function refreshMenus(){
+  if(!window.fetch) return;
+  fetch(MENUS_URL, {cache:"no-cache"}).then(function(response){ return response.ok ? response.json() : null; })
+    .then(function(data){
+      data = validMenus(data);
+      if(!data) return;
+      state.menus = data;
+      try{ localStorage.setItem(MENUS_CACHE_KEY, JSON.stringify(data)); }
+      catch(e){ /* storage unavailable: the menus still show until the app closes */ }
+      buildDiningDayOptions();
+      renderDirectory();
+      renderFuel();
+    })
+    .catch(function(){ /* offline or no menus.json: keep the saved menus or the examples */ });
+}
+
+// Every hall's real dishes on a date, or null when the date has no real menu (not loaded yet, past,
+// too far ahead, or every hall closed).
+function realMenuItems(dateText){
+  var day = state.menus && state.menus.days[dateText];
+  if(!day || typeof day!=="object") return null;
+  var all = [];
+  DINING_HALLS.forEach(function(hall){
+    (Array.isArray(day[hall.id]) ? day[hall.id] : []).forEach(function(item){
+      if(!item || typeof item.name!=="string" || !item.name) return;
+      all.push({name:item.name, station:String(item.station || ""), course:String(item.course || ""),
+        meal:item.meal, tags:Array.isArray(item.tags) ? item.tags.map(String) : [],
+        hall:hall.nick, hallFull:hall.name, hallId:hall.id, real:true});
+    });
+  });
+  return all.length ? all : null;
+}
+
+// Main dishes first, taking turns between halls so the top suggestions come from different halls.
+// A dish served at several halls is listed once, at the first, since a pick is saved by its name.
+function spreadAcrossHalls(items){
+  var byHall = {};
+  items.slice().sort(function(a, b){ return MEAL_COURSES.indexOf(a.course) - MEAL_COURSES.indexOf(b.course); })
+    .forEach(function(it){ (byHall[it.hallId] = byHall[it.hallId] || []).push(it); });
+  var lists = DINING_HALLS.map(function(hall){ return byHall[hall.id] || []; });
+  var spread = [];
+  for(var i = 0; lists.some(function(list){ return i < list.length; }); i++){
+    lists.forEach(function(list){ if(i < list.length) spread.push(list[i]); });
+  }
+  var seen = {};
+  return spread.filter(function(it){ return seen[it.name] ? false : (seen[it.name] = true); });
+}
+
+function shortDateLabel(dateText){
+  var parts = dateText.split("-").map(Number);
+  var date = new Date(parts[0], parts[1]-1, parts[2]);
+  if(dateText===dateTextOf(clockNow())) return "Today";
+  return date.toLocaleDateString("en-US", {weekday:"short", month:"short", day:"numeric"});
+}
+
+// Real menus on Fuel and Dining say where they're from; examples say so and link to the real ones.
+function renderMenuSource(el, isReal, dayName){
+  el.classList.toggle("is-real", isReal);
+  el.innerHTML = isReal
+    ? "Real menus from University Housing for "+escapeHtml(dayName)+". Dishes can change, so check the Illinois app before you go."
+    : (dayName ? "No real menu for "+escapeHtml(dayName) : "Real menus haven’t loaded")+", so these are example foods. "+
+      '<a href="'+OFFICIAL_MENUS_URL+'" target="_blank" rel="noopener">See the official menus</a>';
 }
 
 function dailyTargets(lb, load){
@@ -4013,13 +4099,18 @@ function goalDistance(item, goal){
 
 var SUGGESTIONS_SHOWN = 3;
 
-function suggestFor(gap, classification, goal){
-  return rankedFoodsFor(gap, classification, goal).slice(0, SUGGESTIONS_SHOWN);
+function suggestFor(gap, classification, goal, dateText){
+  return rankedFoodsFor(gap, classification, goal, dateText).slice(0, SUGGESTIONS_SHOWN);
 }
 
-// Every food for this gap's meal, best match first (the top few are the suggestions).
-function rankedFoodsFor(gap, classification, goal){
+// Every food for this gap's meal, best match first (the top few are the suggestions). With a real
+// menu that's its main dishes, spread across halls; otherwise the examples, closest to the goal.
+function rankedFoodsFor(gap, classification, goal, dateText){
   var meal = gapMealPeriod(gap);
+  var real = realMenuItems(dateText);
+  if(real){
+    return spreadAcrossHalls(real.filter(function(it){ return it.meal===meal && MEAL_COURSES.indexOf(it.course) >= 0; }));
+  }
   var pool = allDiningItems().filter(function(it){ return it.meal===meal; });
 
   if(classification.tag){
@@ -4172,6 +4263,9 @@ function renderFuel(){
   var dayEvents = layoutDay(byDay[state.fuelDay]);
   var gaps = findGaps(dayEvents);
   var el = document.getElementById("gapResults");
+  var dateText = dateOfThisWeek(state.fuelDay, 0);
+  var realMenu = !!realMenuItems(dateText);
+  renderMenuSource(document.getElementById("fuelMenuSource"), realMenu, DAY_FULL[state.fuelDay]);
 
   var changedCount = 0, shownCount = 0;
   renderFuelChange(goal, 0, 0);
@@ -4196,9 +4290,9 @@ function renderFuel(){
   el.innerHTML = gaps.map(function(gap, idx){
     var key = gapKeys[idx];
     var cls = classifyGap(gap, dayEvents);
-    var ranked = rankedFoodsFor(gap, cls, goal);
+    var ranked = rankedFoodsFor(gap, cls, goal, dateText);
     var items = ranked.slice(0, SUGGESTIONS_SHOWN);
-    var itemsBefore = goalBefore ? suggestFor(gap, cls, goalBefore) : items;
+    var itemsBefore = goalBefore ? suggestFor(gap, cls, goalBefore, dateText) : items;
     var namesBefore = itemsBefore.map(function(it){ return it.name; });
     shownCount += items.length;
 
@@ -4210,16 +4304,15 @@ function renderFuel(){
     if(picked && shown.indexOf(picked)===-1) shown.push(picked);
 
     var labelCls = cls.kind==="pre" ? "pre-tag" : cls.kind==="rec" ? "rec-tag" : "";
-    var goalHtml = goal ? '<p class="gap-goal">Aim for about '+goal.protein+' g protein and '+goal.carbs+' g carbs</p>' : '';
+    var goalHtml = goal ? '<p class="gap-goal">Aim for about '+goal.protein+' g protein and '+goal.carbs+' g carbs'+
+      (realMenu ? '. Menus don’t list nutrition, so pair an entree with a protein.' : '')+'</p>' : '';
     var foodHtml = shown.length ? shown.map(function(it){
       var isTop = items.indexOf(it)!==-1;
       var isNew = isTop && namesBefore.indexOf(it.name)===-1;
       if(isNew) changedCount++;
       var isPicked = it.name===pickedName;
       return '<div class="food-card'+(isPicked?' picked':'')+'">'+(isNew ? '<span class="new-pick">New</span>' : '')+'<p class="name">'+escapeHtml(it.name)+'</p>'+
-        '<p class="from">'+escapeHtml(it.hall)+' \u00b7 '+escapeHtml(it.station)+'</p>'+
-        '<div class="macro-row"><span class="macro">'+it.cal+' cal</span><span class="macro">'+it.protein+'g pro</span><span class="macro">'+it.carbs+'g carb</span><span class="macro">'+it.fat+'g fat</span></div>'+
-        '<div class="food-tags">'+shownTags(it.tags).map(function(t){return '<span>'+t+'</span>';}).join("")+'</div>'+
+        '<p class="from">'+escapeHtml(it.hall)+' \u00b7 '+escapeHtml(it.station)+'</p>'+foodDetailsHtml(it)+
         '<button type="button" class="pick-btn'+(isPicked?' is-picked':'')+'" data-pick="'+escapeAttr(key)+'" data-food="'+escapeAttr(it.name)+'" aria-pressed="'+isPicked+'">'+
           (isPicked ? 'Picked \u2713 (tap to undo)' : 'Pick this')+'</button>'+
         '</div>';
@@ -4322,10 +4415,12 @@ function renderTypeOptions(keep){
 var DINING_TAG_FILTERS = [["high-protein", "High protein"], ["pre-workout", "Pre-workout"], ["recovery", "Recovery"],
   ["vegetarian", "Vegetarian"], ["vegan", "Vegan"], ["gluten-free", "Gluten-free"]];
 
+// Real menus only have diet labels; the example foods also have athlete tags like Recovery.
 function renderTagFilter(){
   var select = document.getElementById("filterTag");
   var current = select.value;
-  var shown = DINING_TAG_FILTERS.filter(function(f){ return state.onTeam || ATHLETE_FOOD_TAGS.indexOf(f[0]) < 0; });
+  var filters = realMenuItems(document.getElementById("filterDay").value) ? REAL_MENU_TAG_FILTERS : DINING_TAG_FILTERS;
+  var shown = filters.filter(function(f){ return state.onTeam || ATHLETE_FOOD_TAGS.indexOf(f[0]) < 0; });
   select.innerHTML = '<option value="all">Any tag</option>'+shown.map(function(f){ return '<option value="'+f[0]+'">'+f[1]+'</option>'; }).join("");
   select.value = shown.some(function(f){ return f[0]===current; }) ? current : "all";
 }
@@ -4391,16 +4486,41 @@ function buildHallFilterOptions(){
   });
 }
 
+// Example foods show their rough numbers; real dishes have none, so they show only their diet labels.
+function foodDetailsHtml(it){
+  var macros = it.real ? '' :
+    '<div class="macro-row"><span class="macro">'+it.cal+' cal</span><span class="macro">'+it.protein+'g pro</span><span class="macro">'+it.carbs+'g carb</span><span class="macro">'+it.fat+'g fat</span></div>';
+  return macros+'<div class="food-tags">'+shownTags(it.tags).map(function(t){ return '<span>'+escapeHtml(t)+'</span>'; }).join("")+'</div>';
+}
+
+// The Dining tab's Day menu: each day from today with a real menu, or Examples when there are none.
+function buildDiningDayOptions(){
+  var select = document.getElementById("filterDay");
+  var current = select.value;
+  var today = dateTextOf(clockNow());
+  var dates = state.menus ? Object.keys(state.menus.days).filter(function(d){ return d >= today && realMenuItems(d); }).sort() : [];
+  select.innerHTML = dates.length
+    ? dates.map(function(d){ return '<option value="'+d+'">'+shortDateLabel(d)+'</option>'; }).join("")
+    : '<option value="examples">Example foods</option>';
+  if(dates.indexOf(current) >= 0) select.value = current;
+}
+
 function renderDirectory(){
+  var dayFilter = document.getElementById("filterDay").value;
+  var realItems = realMenuItems(dayFilter);
+  renderTagFilter();
   var hallFilter = document.getElementById("filterHall").value;
   var mealFilter = document.getElementById("filterMeal").value;
   var tagFilter = document.getElementById("filterTag").value;
   var el = document.getElementById("diningDirectory");
+  renderMenuSource(document.getElementById("diningMenuSource"), !!realItems,
+    realItems ? (shortDateLabel(dayFilter)==="Today" ? "today" : shortDateLabel(dayFilter)) : null);
 
   var halls = DINING_HALLS.filter(function(h){ return hallFilter==="all" || h.id===hallFilter; });
   var html = "";
   halls.forEach(function(h){
-    var items = h.items.filter(function(it){
+    var hallItems = realItems ? realItems.filter(function(it){ return it.hallId===h.id; }) : h.items;
+    var items = hallItems.filter(function(it){
       return (mealFilter==="all" || it.meal===mealFilter) && (tagFilter==="all" || it.tags.indexOf(tagFilter)!==-1);
     });
     if(items.length===0) return;
@@ -4409,16 +4529,14 @@ function renderDirectory(){
     html += '<div class="acc-body hall-grid">';
     items.forEach(function(it){
       html += '<div class="food-card"><p class="name">'+escapeHtml(it.name)+'</p>'+
-        '<p class="from">'+escapeHtml(it.station)+' \u00b7 '+capitalize(it.meal)+'</p>'+
-        '<div class="macro-row"><span class="macro">'+it.cal+' cal</span><span class="macro">'+it.protein+'g pro</span><span class="macro">'+it.carbs+'g carb</span><span class="macro">'+it.fat+'g fat</span></div>'+
-        '<div class="food-tags">'+shownTags(it.tags).map(function(t){return '<span>'+t+'</span>';}).join("")+'</div>'+
+        '<p class="from">'+escapeHtml(it.station)+' \u00b7 '+capitalize(it.meal)+'</p>'+foodDetailsHtml(it)+
         '</div>';
     });
     html += '</div></details>';
   });
   el.innerHTML = html || '<p class="empty-note">No matches.</p>';
 }
-["filterHall","filterMeal","filterTag"].forEach(function(id){
+["filterDay","filterHall","filterMeal","filterTag"].forEach(function(id){
   document.getElementById(id).addEventListener("change", renderDirectory);
 });
 
@@ -4526,9 +4644,11 @@ function loadSavedPlan(){
 
 function init(){
   loadSavedPlan();
+  loadCachedMenus();
   buildDayPick();
   buildExamDays();
   buildHallFilterOptions();
+  buildDiningDayOptions();
   renderSchedule();
   renderCommitList();
   renderExamList();
@@ -4882,6 +5002,7 @@ function setUpInstall(){
     }
   });
   renderInstallTip();
+  refreshMenus();
 }
 
 document.addEventListener("keydown", function(ev){

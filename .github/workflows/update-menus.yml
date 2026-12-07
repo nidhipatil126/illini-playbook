@@ -1,0 +1,33 @@
+# Published to the public repo as .github/workflows/update-menus.yml by deploy.sh.
+# Every morning it saves the next week of real dining hall menus to menus.json, which the app loads.
+name: Update dining menus
+
+on:
+  schedule:
+    - cron: "15 10 * * *" # 4:15 AM in Champaign during standard time, 5:15 AM in daylight time
+  workflow_dispatch: # lets the menus be refreshed by hand from the Actions tab
+
+permissions:
+  contents: write
+
+concurrency: update-menus
+
+jobs:
+  menus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch menus
+        run: python3 tools/fetch_menus.py menus.json
+      - name: Save menus.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add menus.json
+          if git diff --cached --quiet; then
+            echo "Menus unchanged."
+          else
+            git commit --quiet -m "Update dining menus"
+            git push --quiet
+          fi
