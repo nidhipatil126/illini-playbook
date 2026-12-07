@@ -413,6 +413,9 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .type-club{background:var(--turf);color:#fff;}
 .type-interview{background:var(--purple);color:#fff;}
 .type-other{background:#6B6F7A;color:#fff;}
+.type-final{background:#9B1B30;color:#fff;}
+.finals-last-day{margin:10px 0 4px;}
+.finals-after{margin-top:14px;border-top:2px solid var(--line);padding-top:10px;}
 .type-lift{background:#8E2F14;color:#fff;}
 .type-game{background:#8A6100;color:#fff;}
 .type-film{background:#1F6F78;color:#fff;}
@@ -785,6 +788,7 @@ footer.foot{
       <span><i class="type-club"></i> Club</span>
       <span><i class="type-interview"></i> Interview</span>
       <span><i class="type-other"></i> Other</span>
+      <span><i class="type-final"></i> Final</span>
     </div>
 
     <div class="start-fresh breaks-card" id="breaks" role="region" aria-label="Breaks" aria-live="polite"></div>
@@ -891,6 +895,7 @@ footer.foot{
       </div>
     </form>
     <div class="commit-list" id="examList"></div>
+    <div class="start-fresh breaks-card" id="finals" role="region" aria-label="Finals" aria-live="polite"></div>
   </section>
 
   <!-- ============ FUEL TAB ============ -->
@@ -1035,6 +1040,7 @@ footer.foot{
       <ul>
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
+        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break.</li>
         <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app.</li>
       </ul>
       <h4>Fuel</h4>
@@ -1102,7 +1108,8 @@ var TYPE_META = {
   studyhall:{label:"Study hall", cls:"type-studyhall"},
   club:{label:"Club", cls:"type-club"},
   interview:{label:"Interview", cls:"type-interview"},
-  other:{label:"Other", cls:"type-other"}
+  other:{label:"Other", cls:"type-other"},
+  final:{label:"Final", cls:"type-final"} // added from the Finals card, not the Type menu
 };
 
 // Example dining hall foods with illustrative nutrition figures, shown on days with no real menu.
@@ -1221,6 +1228,8 @@ var state = {
   previousProfile: null,
   mealPicks: {},      // gap key ("Mon|300-360") -> picked food name
   menus: null,        // real dining menus from menus.json, or null until they load
+  finals: {lastClassDay:null, list:[]}, // last day of classes and each final {id, course, date, start, room}
+  finalFormOpen: false,
   avoid: {allergens:[], diets:[]}, // Food I avoid: allergen and diet ids
   expandedGaps: {},   // gap key -> true while "Show all options" is on
   selectedDay: null,  // day whose details are open on the Schedule tab, or null
@@ -1401,6 +1410,7 @@ function expandByDay(weeksBack){
       if(dateOfThisWeek(d, weeksBack)===x.date) byDay[d].push({ref:x, startMin:toMin(x.start), endMin:toMin(x.end), oneTime:true});
     });
   });
+  DAYS.forEach(function(d){ byDay[d] = byDay[d].concat(finalEvents(dateOfThisWeek(d, weeksBack))); });
   return byDay;
 }
 
@@ -1487,7 +1497,7 @@ function breakOn(dateText){
   return state.breaks.filter(function(b){ return b.from <= dateText && dateText <= b.to; })[0] || null;
 }
 function isPausedOnBreak(commitment, dateText){
-  return BREAK_PAUSED_TYPES.indexOf(commitment.type)>=0 && !!breakOn(dateText);
+  return BREAK_PAUSED_TYPES.indexOf(commitment.type)>=0 && (!!breakOn(dateText) || classesOver(dateText));
 }
 
 function breakRangeText(b){ return b.from===b.to ? shortDate(b.from) : shortDate(b.from)+' – '+shortDate(b.to); }
@@ -1519,6 +1529,8 @@ function renderBreaks(){
   el.innerHTML = '<h3>Breaks</h3>'+
     '<p>Classes and study hall pause on break days; training stays. Gaps put rest and side projects first.</p>'+
     list+form;
+  // The Finals card offers a winter break, so it changes whenever breaks do.
+  renderFinals();
 }
 
 function saveBreak(form){
@@ -1543,6 +1555,162 @@ function removeBreak(id){
   renderBreaks();
   renderSchedule();
 }
+
+/* Finals: after the last day of classes, classes, study hall and weekly homework stop (training
+   stays, as on a break). Each final blocks FINAL_MIN on its day and counts as an exam, so free gaps
+   lead with studying for the next final, Next up counts down to it, and its day is tagged Exam.
+   Classes stay paused after finals, since the semester is over; clearing the date brings them back. */
+var FINALS_KEY = STORAGE_PREFIX + "illini-playbook-finals-v1";
+var FINAL_MIN = 180;
+var MAX_FINAL_NAME = 40;
+var LAST_MINUTE = 23*60 + 59;
+
+function loadFinals(){
+  state.finals = {lastClassDay:null, list:[]};
+  var saved;
+  try{ saved = JSON.parse(localStorage.getItem(FINALS_KEY)); }
+  catch(e){ saved = null; /* unreadable: no finals */ }
+  if(!saved || typeof saved!=="object") return;
+  // Kept a week after they're over, like breaks, so Recap's last-week look still has them.
+  var oldest = dateOfThisWeek("Mon", 1);
+  state.finals.lastClassDay = isDateText(saved.lastClassDay) ? saved.lastClassDay : null;
+  state.finals.list = Array.isArray(saved.list) ? saved.list.filter(function(f){
+    return f && typeof f.id==="string" && typeof f.course==="string" && f.course && isDateText(f.date) &&
+      f.date >= oldest && /^\d{2}:\d{2}$/.test(f.start) && typeof f.room==="string";
+  }) : [];
+}
+function saveFinals(){
+  try{ localStorage.setItem(FINALS_KEY, JSON.stringify(state.finals)); }
+  catch(e){ /* storage unavailable: finals still hold until the app closes */ }
+}
+
+function finalsInOrder(){
+  return state.finals.list.slice().sort(function(a, b){
+    return a.date<b.date ? -1 : a.date>b.date ? 1 : toMin(a.start) - toMin(b.start);
+  });
+}
+function lastFinal(){ var list = finalsInOrder(); return list.length ? list[list.length-1] : null; }
+
+// True after the last day of classes: classes, study hall and weekly homework are done.
+function classesOver(dateText){ return !!state.finals.lastClassDay && dateText > state.finals.lastClassDay; }
+
+function finalTitle(f){ return /final$/i.test(f.course) ? f.course : f.course+" final"; }
+function finalEnd(f){ return Math.min(toMin(f.start) + FINAL_MIN, LAST_MINUTE); }
+
+// Finals as exams, so they share the exams' study ideas, day tags and Next up countdown.
+function finalsAsExams(){
+  return state.finals.list.map(function(f){
+    return {id:f.id, name:finalTitle(f), date:f.date, kind:"exam", time:f.start, final:true};
+  });
+}
+function allExams(){ return state.exams.concat(finalsAsExams()); }
+
+// Each final's 3-hour block on its day, like a one-time event.
+function finalEvents(dateText){
+  return state.finals.list.filter(function(f){ return f.date===dateText; }).map(function(f){
+    var end = finalEnd(f);
+    var endText = String(Math.floor(end/60)).padStart(2, "0")+":"+String(end%60).padStart(2, "0");
+    return {ref:{id:f.id, title:finalTitle(f), type:"final", loc:f.room, start:f.start, end:endText, date:f.date},
+      startMin:toMin(f.start), endMin:end, final:true};
+  });
+}
+
+function dayAfter(dateText){ return dateTextOf(new Date(dateFromText(dateText) + DAY_MS + 12*60*60*1000)); }
+
+function renderFinals(){
+  var el = document.getElementById("finals");
+  var list = finalsInOrder();
+  var rows = list.length ? '<div class="commit-list">'+list.map(function(f){
+    return '<div class="commit-row">'+
+      '<div class="swatch type-final"></div>'+
+      '<div class="info"><b>'+escapeHtml(finalTitle(f))+'</b><div class="meta">'+shortDate(f.date)+' · '+
+        minToClock(toMin(f.start))+'–'+minToClock(finalEnd(f))+(f.room ? ' · '+escapeHtml(f.room) : '')+'</div></div>'+
+      '<div class="actions"><button class="icon" data-final-remove="'+escapeAttr(f.id)+'" style="color:var(--danger);" aria-label="Remove '+escapeAttr(finalTitle(f))+'">Remove</button></div>'+
+      '</div>';
+  }).join("")+'</div>' : '';
+  var form = state.finalFormOpen
+    ? '<div class="change-form final-form">'+
+        '<label class="full">Course<input type="text" data-final-course maxlength="'+MAX_FINAL_NAME+'" placeholder="CS 124"></label>'+
+        '<div class="change-times">'+
+          '<label>Date<input type="date" data-final-date></label>'+
+          '<label>Starts<input type="time" data-final-start></label>'+
+        '</div>'+
+        '<label class="full">Room (optional)<input type="text" data-final-room maxlength="'+MAX_FINAL_NAME+'" placeholder="Foellinger Auditorium"></label>'+
+        '<p class="custom-error" role="alert"></p>'+
+        '<div class="change-actions"><button type="button" class="btn" data-final-save>Add</button>'+
+        '<button type="button" class="btn secondary" data-final-cancel>Cancel</button></div>'+
+      '</div>'
+    : '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-final-open>+ Add final</button></div>';
+  el.innerHTML = '<h3>Finals</h3>'+
+    '<p>After your last day of classes, classes and weekly homework stop (training stays). Each final blocks 3 hours on its day, and free gaps lead with studying for your next final.</p>'+
+    '<div class="change-times finals-last-day"><label>Last day of classes<input type="date" data-finals-last-class value="'+(state.finals.lastClassDay || '')+'"></label></div>'+
+    rows+form+winterBreakOffer();
+}
+
+// After the last final, a one-tap break from the next day to a last day you pick.
+function winterBreakOffer(){
+  var last = lastFinal();
+  if(!last) return '';
+  var from = dayAfter(last.date);
+  var started = state.breaks.filter(function(b){ return b.from===from; })[0];
+  if(started) return '<p class="finals-after"><b>'+escapeHtml(started.name)+'</b> starts '+shortDate(from)+', the day after your last final.</p>';
+  return '<div class="finals-after"><p>Your last final is '+shortDate(last.date)+'. Start a break the next day?</p>'+
+    '<div class="change-times"><label>Last day of break<input type="date" data-winter-to min="'+from+'"></label></div>'+
+    '<p class="custom-error" role="alert"></p>'+
+    '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-winter-start>Start winter break</button></div></div>';
+}
+
+function saveFinal(form){
+  var course = form.querySelector("[data-final-course]").value.trim().slice(0, MAX_FINAL_NAME);
+  var date = form.querySelector("[data-final-date]").value;
+  var start = form.querySelector("[data-final-start]").value;
+  var room = form.querySelector("[data-final-room]").value.trim().slice(0, MAX_FINAL_NAME);
+  var error = form.querySelector(".custom-error");
+  if(!course){ error.textContent = "Add the course."; return; }
+  if(!isDateText(date)){ error.textContent = "Pick the final’s date."; return; }
+  if(!/^\d{2}:\d{2}$/.test(start)){ error.textContent = "Enter when it starts."; return; }
+  state.finals.list.push({id:uid(), course:course, date:date, start:start, room:room});
+  saveFinals();
+  state.finalFormOpen = false;
+  renderFinals();
+  renderSchedule();
+}
+
+function startWinterBreak(offer){
+  var last = lastFinal();
+  var to = offer.querySelector("[data-winter-to]").value;
+  var error = offer.querySelector(".custom-error");
+  var from = dayAfter(last.date);
+  if(!isDateText(to)){ error.textContent = "Pick the last day of break."; return; }
+  if(to < from){ error.textContent = "The last day has to be after your last final."; return; }
+  if((dateFromText(to)-dateFromText(from))/DAY_MS >= MAX_BREAK_DAYS){ error.textContent = "Keep a break under "+MAX_BREAK_DAYS+" days."; return; }
+  state.breaks.push({id:uid(), name:"Winter break", from:from, to:to});
+  saveBreaks();
+  renderBreaks();
+  renderSchedule();
+}
+
+document.getElementById("finals").addEventListener("click", function(ev){
+  if(ev.target.closest("[data-final-open]")){
+    state.finalFormOpen = true; renderFinals();
+    document.querySelector("#finals [data-final-course]").focus();
+  }
+  if(ev.target.closest("[data-final-cancel]")){ state.finalFormOpen = false; renderFinals(); }
+  if(ev.target.closest("[data-final-save]")) saveFinal(ev.target.closest(".final-form"));
+  if(ev.target.closest("[data-winter-start]")) startWinterBreak(ev.target.closest(".finals-after"));
+  var removeBtn = ev.target.closest("[data-final-remove]");
+  if(removeBtn){
+    state.finals.list = state.finals.list.filter(function(f){ return f.id!==removeBtn.dataset.finalRemove; });
+    saveFinals(); renderFinals(); renderSchedule();
+  }
+});
+document.getElementById("finals").addEventListener("change", function(ev){
+  var input = ev.target.closest("[data-finals-last-class]");
+  if(!input) return;
+  state.finals.lastClassDay = isDateText(input.value) ? input.value : null;
+  saveFinals();
+  renderSchedule();
+});
 
 function breakBanner(dateText){
   var b = breakOn(dateText);
@@ -1851,7 +2019,8 @@ function daysUntilDue(x, dateText){
   for(var ahead = 0; ahead < 7 + Math.max(0, Math.round((start-from)/DAY_MS)); ahead++){
     var when = new Date(from + ahead*DAY_MS);
     when = new Date(when.getFullYear(), when.getMonth(), when.getDate());
-    if(when.getTime() >= start && days.indexOf(DAYS[(when.getDay()+6)%7]) >= 0) return ahead;
+    // Weekly homework stops after the last day of classes.
+    if(when.getTime() >= start && days.indexOf(DAYS[(when.getDay()+6)%7]) >= 0 && !classesOver(dateTextOf(when))) return ahead;
   }
   return -1;
 }
@@ -1863,7 +2032,7 @@ function dueText(x){
   return when+(x.time ? ' \u00b7 '+minToClock(toMin(x.time)) : '');
 }
 function timeText(x){ return x.time ? ' \u00b7 '+minToClock(toMin(x.time)) : ''; }
-function examsOn(dateText){ return state.exams.filter(function(x){ return daysUntilDue(x, dateText)===0; }); }
+function examsOn(dateText){ return allExams().filter(function(x){ return daysUntilDue(x, dateText)===0; }); }
 
 // An Exam tag wins over a Due tag when a day has both.
 function examTag(exams){
@@ -1885,10 +2054,13 @@ function studyFirst(ideas){
 var EXAM_STUDY_PREFIX = "__exam:";
 var EXAM_STUDY_MIN = 60;
 
-// Exams whose study window includes this date, nearest first.
+// Exams whose study window includes this date, nearest first. Once classes are over, every final
+// still ahead is in the window, so gaps lead with the next final, then the one after.
 function examsInWindow(dateText){
-  return state.exams.map(function(x){ return {exam:x, days:daysUntilDue(x, dateText)}; })
-    .filter(function(x){ return x.days>=0 && x.days<=(x.exam.weekly ? WEEKLY_STUDY_DAYS_BEFORE : STUDY_FIRST_DAYS_BEFORE); })
+  return allExams().map(function(x){ return {exam:x, days:daysUntilDue(x, dateText)}; })
+    .filter(function(x){
+      return x.days>=0 && (x.exam.final && classesOver(dateText) || x.days<=(x.exam.weekly ? WEEKLY_STUDY_DAYS_BEFORE : STUDY_FIRST_DAYS_BEFORE));
+    })
     .sort(function(a,b){ return a.days-b.days; });
 }
 
@@ -2387,7 +2559,7 @@ function examPrep(){
     });
   });
   var weekStart = dateOfThisWeek("Mon"), weekEnd = dateOfThisWeek("Sun");
-  return state.exams.filter(function(x){
+  return allExams().filter(function(x){
     return DAYS.some(function(d){ return examsInWindow(dateOfThisWeek(d)).some(function(w){ return w.exam.id===x.id; }); });
   }).sort(function(a,b){ return a.date<b.date ? -1 : a.date>b.date ? 1 : 0; }).map(function(x){
     var row = rows[x.id] || {planned:0, done:0};
@@ -2654,7 +2826,7 @@ function renderDayDetail(byDay, weeksBack){
       '<div class="swatch '+meta.cls+'"></div>'+
       '<div class="what"><b>'+escapeHtml(e.ref.title)+'</b>'+(e.oneTime ? '<span class="one-time-tag">One time</span>' : '')+'<small>'+meta.label+(e.ref.loc?' \u00b7 '+escapeHtml(e.ref.loc):'')+'</small>'+
         (e.moved ? '<div class="week-change">Moved this week \u00b7 usually '+minToClock(toMin(e.ref.start))+'\u2013'+minToClock(toMin(e.ref.end))+'</div>' : '')+
-        (e.oneTime
+        (e.final ? '' : e.oneTime
           ? '<span class="change-tools"><button type="button" data-one-time-remove="'+idAttr+'" aria-label="Remove '+escapeAttr(e.ref.title)+'">Remove</button></span>'
           : '<span class="change-tools">'+
             (formOpen ? '' : '<button type="button" data-change-open="'+idAttr+'" aria-label="Change '+escapeAttr(e.ref.title)+' this week">Change this week</button>')+
@@ -2700,7 +2872,8 @@ function renderDayDetail(byDay, weeksBack){
       '</div>'+
       '</div>'};
   })).sort(function(a,b){ return a.start-b.start; });
-  var body = events.length===0 && skipped.length===0
+  // A free day with an exam or final coming up still lists its open time, so studying can be planned.
+  var body = events.length===0 && skipped.length===0 && !examsInWindow(dateText).length
     ? '<p class="empty-note">Free day \u2014 nothing scheduled.</p>'
     : rows.map(function(r){ return r.html; }).join("");
   el.innerHTML = '<div class="day-detail" role="region" aria-label="'+DAY_FULL[day]+' details">'+
@@ -2756,7 +2929,7 @@ function aheadDayDetail(day, events, dateText){
     breakBanner(dateText)+
     examLines(examsOn(dateText))+
     gameFuelCard(events)+travelCard(events)+
-    (events.length ? rows.map(function(r){ return r.html; }).join("") : '<p class="empty-note">Free day — nothing scheduled.</p>')+
+    (events.length || examsInWindow(dateText).length ? rows.map(function(r){ return r.html; }).join("") : '<p class="empty-note">Free day — nothing scheduled.</p>')+
     '<p class="ahead-note">Plans made here are for next week only. Mark them done once the week starts.</p>'+
     '</div>';
 }
@@ -3685,7 +3858,7 @@ function startFresh(){
   state.mealPicks = {}; state.activityPicks = {}; state.weekPicks = {}; state.activityDone = {};
   state.customIdeas = {}; state.mealEaten = {}; state.exams = []; state.weekChanges = {}; state.changeFormFor = null;
   state.oneTimeEvents = []; state.oneTimeFormOpen = false; state.sleepLog = {}; state.energyLog = {};
-  state.breaks = []; state.breakFormOpen = false; state.timer = null; state.timerDone = null; saveTimer();
+  state.breaks = []; state.breakFormOpen = false; state.finals = {lastClassDay:null, list:[]}; state.finalFormOpen = false; state.timer = null; state.timerDone = null; saveTimer();
   state.turnedIn = {}; savePickMap(TURNED_IN_KEY, {}); state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
   state.expandedGaps = {}; state.selectedDay = null; state.customFormGap = null;
   saveCommitments();
@@ -3693,6 +3866,7 @@ function startFresh(){
   saveExams();
   saveOneTimeEvents();
   saveBreaks();
+  saveFinals();
   saveGrocery();
   renderBreaks();
   startFreshConfirming = false;
@@ -3709,7 +3883,7 @@ var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
   return [STORAGE_KEY, PROFILE_KEY, AVOID_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
-    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
+    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
 
@@ -4501,7 +4675,7 @@ function shownTags(tags){
 // Types offered in a Type menu; keep is a type to include anyway (the one being edited).
 function offeredTypes(keep){
   return Object.keys(TYPE_META).filter(function(type){
-    return state.onTeam || ATHLETE_TYPES.indexOf(type) < 0 || type===keep;
+    return type!=="final" && (state.onTeam || ATHLETE_TYPES.indexOf(type) < 0 || type===keep);
   });
 }
 
@@ -4746,6 +4920,7 @@ function loadSavedPlan(){
   loadSleepLog();
   loadEnergyLog();
   loadBreaks();
+  loadFinals();
   loadGrocery();
   loadGameFuelDone();
   loadWaterLog();
