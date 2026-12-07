@@ -498,6 +498,11 @@ body.tour-open{padding-bottom:60vh;}
   border:2px solid var(--ink);background:var(--surface);color:var(--ink);box-sizing:border-box;}
 .move-plan .custom-error{margin:0 0 8px;}
 .calendar-import .custom-error{margin:0 0 8px;}
+.feedback-card h3{margin:0 0 6px;font-size:17px;}
+.feedback-card textarea{display:block;width:100%;min-height:72px;margin:0 0 12px;padding:8px;font:inherit;font-size:15px;
+  border:2px solid var(--ink);background:var(--surface);color:var(--ink);box-sizing:border-box;}
+.feedback-card .custom-error{margin:0 0 8px;}
+.feedback-card .feedback-copy{min-height:120px;font-size:13px;}
 /* A label styled as a button (it opens the file picker), so it undoes the form-label look. */
 .calendar-import .file-btn{display:inline-block;cursor:pointer;margin:0;text-transform:none;letter-spacing:.4px;font-weight:400;color:var(--ink);}
 .calendar-import .file-btn input{position:absolute;width:1px;height:1px;opacity:0;}
@@ -1043,6 +1048,18 @@ footer.foot{
     <h2 class="section-title">How it works</h2>
     <p class="section-sub">What each part of the app does, and how Fuel sets your meal goals. Ballpark only.</p>
     <p><button type="button" class="btn secondary" id="tourReplay">Show the tour again</button></p>
+
+    <form class="start-fresh feedback-card" id="feedbackCard" aria-labelledby="feedbackTitle">
+      <h3 id="feedbackTitle">Trying this app? Tell Nidhi</h3>
+      <p>Two quick questions. Your answers stay on this phone until you copy them and send them to Nidhi.</p>
+      <label for="feedbackConfused">What confused you?</label>
+      <textarea id="feedbackConfused" maxlength="1000" placeholder="Anything you didn’t understand or couldn’t find"></textarea>
+      <label for="feedbackMissing">What’s missing?</label>
+      <textarea id="feedbackMissing" maxlength="1000" placeholder="Something you expected the app to do"></textarea>
+      <p class="custom-error" role="alert" id="feedbackError"></p>
+      <div id="feedbackResult" aria-live="polite"></div>
+      <div class="start-fresh-actions"><button type="submit" class="btn">Copy answers</button></div>
+    </form>
 
     <div class="info-section info-guide" id="infoGuide">
       <h3>What you can do</h3>
@@ -4401,6 +4418,39 @@ function addImportedEvents(){
   renderCalendarImport(); renderCommitList(); renderStartFresh(); renderSchedule();
 }
 
+/* Feedback card on How it works: a classmate answers two questions and copies the answers as text
+   to send to Nidhi. Nothing is saved or sent by the app. */
+var FEEDBACK_QUESTIONS = [
+  {id:"feedbackConfused", question:"What confused you?"},
+  {id:"feedbackMissing", question:"What\u2019s missing?"}
+];
+
+function feedbackText(){
+  var answers = FEEDBACK_QUESTIONS.map(function(q){
+    return {question:q.question, answer:document.getElementById(q.id).value.trim()};
+  });
+  if(!answers.some(function(a){ return a.answer; })) return "";
+  return "Illini Playbook feedback\n\n"+answers.map(function(a){
+    return a.question+"\n"+(a.answer || "(no answer)");
+  }).join("\n\n");
+}
+
+function copyFeedback(){
+  var text = feedbackText();
+  var error = document.getElementById("feedbackError");
+  var result = document.getElementById("feedbackResult");
+  error.textContent = ""; result.innerHTML = "";
+  if(!text){ error.textContent = "Write an answer to at least one question first."; return; }
+  var fallback = function(){
+    result.innerHTML = '<p>Your browser didn\u2019t allow copying automatically. Select all the text below, copy it, and send it to Nidhi.</p>'+
+      '<textarea class="feedback-copy" readonly aria-label="Your answers as text">'+escapeHtml(text)+'</textarea>';
+  };
+  if(!navigator.clipboard || !navigator.clipboard.writeText){ fallback(); return; }
+  navigator.clipboard.writeText(text).then(function(){
+    result.innerHTML = '<p><b>Copied.</b> Paste it into a text or email to Nidhi. Thanks!</p>';
+  }, fallback);
+}
+
 function renderMovePlan(){
   var el = document.getElementById("movePlan");
   var m = movePlan;
@@ -5551,6 +5601,7 @@ function init(){
     if(ev.target.closest("[data-import-cancel]")){ calendarImport = {mode:"idle"}; renderCalendarImport(); }
   });
   document.getElementById("tourReplay").addEventListener("click", function(){ startTour(); });
+  document.getElementById("feedbackCard").addEventListener("submit", function(ev){ ev.preventDefault(); copyFeedback(); });
   document.getElementById("startFresh").addEventListener("click", function(ev){
     if(ev.target.closest("[data-start-fresh]")){ startFreshConfirming = true; renderStartFresh(); }
     if(ev.target.closest("[data-start-fresh-cancel]")){ startFreshConfirming = false; renderStartFresh(); }
