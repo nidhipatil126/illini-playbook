@@ -229,6 +229,7 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .game-fuel-recap li{padding:4px 0;font-size:15px;border-top:1px solid var(--line);}
 .game-fuel-recap li:first-child{border-top:none;}
 .game-fuel-recap .last-week{color:var(--ink-soft);font-size:14px;}
+.game-countdown .step-note{display:block;font-weight:400;font-size:12.5px;color:var(--ink-soft);}
 .game-countdown em{font-style:normal;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;
   padding:0 5px;margin-left:4px;background:var(--orange);color:#fff;}
 .next-up .done-btn,.next-up .pick-btn{margin:0 0 0 6px;padding:2px 8px;font-size:12px;vertical-align:middle;}
@@ -1044,7 +1045,7 @@ footer.foot{
       <ul>
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
-        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break.</li>
+        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off).</li>
         <li><b>Start fresh</b> clears the week. <b>Move your plan</b> copies everything to another phone, browser or the home screen app.</li>
       </ul>
       <h4>Fuel</h4>
@@ -1260,7 +1261,7 @@ var state = {
   goalsFormOpen: false, // whether Recap's weekly goals form is showing
   onTeam: true,         // false in non-athlete mode: no NCAA hours or game fuel in Recap, Move ideas instead of recovery
   grocery: {own:[], checked:{}}, // own: item names typed in; checked: "monday date|item" -> true
-  gameFuelDone: {},     // "date|step" (meal, water, snack, refill) -> true for game-day fuel steps checked off
+  gameFuelDone: {},     // "date|step" (meal, water, snack, refill, or final-<id> for a final's meal) -> true when checked off
   waterLog: {},         // date -> 16 oz bottles drunk that day
   sleep: {hours:8, readyMin:60}, // sleep goal and time to get ready before the first commitment
   sleepFormOpen: false,  // whether Next up's sleep settings are showing
@@ -3057,6 +3058,12 @@ function gameCountdown(events, minute, date){
   var head = minute < game.from ? 'Game in '+lengthText(game.from-minute)
     : minute < game.until ? 'Game on \u2014 until '+minToClock(game.until)
     : 'Game done \u2014 refuel';
+  return countdownHtml(head, steps, minute, date, false);
+}
+
+// A day's countdown list. Steps with a key can be checked off, even late; the rest can't.
+// Finals show each step's note (what to eat, the room); game days keep their list short.
+function countdownHtml(head, steps, minute, date, showNotes){
   var currentFound = false;
   return '<div class="game-countdown"><p><b>'+head+'</b></p><ol>'+steps.map(function(step){
     var checked = !!(step.key && state.gameFuelDone[date+"|"+step.key]);
@@ -3065,14 +3072,41 @@ function gameCountdown(events, minute, date){
     if(current) currentFound = true;
     var tag = current ? (minute >= step.from ? 'now' : 'next') : '';
     var label = '<span>'+escapeHtml(step.what)+(tag ? ' <em>'+tag+'</em>' : '')+'</span>';
-    // Fuel steps can be checked off, even late; the warm-up and the game can't.
     var what = step.key
-      ? '<button type="button" class="fuel-check" data-game-fuel="'+step.key+'" data-game-date="'+date+'" aria-pressed="'+checked+'">'+
+      ? '<button type="button" class="fuel-check" data-game-fuel="'+escapeAttr(step.key)+'" data-game-date="'+date+'" aria-pressed="'+checked+'">'+
           '<span class="box" aria-hidden="true">'+(checked ? '\u2713' : '')+'</span>'+label+'</button>'
       : label;
+    if(showNotes && step.note) what = '<span>'+what+'<span class="step-note">'+escapeHtml(step.note)+'</span></span>';
     return '<li class="'+(checked ? 'is-checked' : current ? 'is-current' : past ? 'is-past' : '')+'">'+
       '<span class="time">'+step.time+'</span>'+what+'</li>';
   }).join("")+'</ol></div>';
+}
+
+/* Final's day countdown: a meal 2-3 hours before the final (breakfast when you wake up if that
+   would be before 6 AM), then the final with its room. Shows all day until the final ends. */
+var FINAL_MEAL_EARLIEST_MIN = 3*60, FINAL_MEAL_LATEST_MIN = 2*60, FINAL_BREAKFAST_UNTIL_BEFORE_MIN = 60;
+var FINAL_STEP_PREFIX = "final-";
+
+function finalDaySteps(f){
+  var start = toMin(f.start), end = finalEnd(f);
+  var mealFrom = start - FINAL_MEAL_EARLIEST_MIN, mealTo = start - FINAL_MEAL_LATEST_MIN;
+  var key = FINAL_STEP_PREFIX+f.id;
+  var period = mealPeriodFor(mealFrom);
+  var meal = mealFrom >= EARLY_GAME_MEAL_FLOOR_MIN
+    ? {key:key, time:minToClock(mealFrom)+"\u2013"+minToClock(mealTo), from:mealFrom, until:mealTo,
+        what:period.charAt(0).toUpperCase()+period.slice(1), note:"Protein and slow carbs so you stay sharp"}
+    : {key:key, time:"When you wake up", from:0, until:start-FINAL_BREAKFAST_UNTIL_BEFORE_MIN,
+        what:"Breakfast", note:"Early final \u2014 something light, like yogurt and a banana"};
+  return [meal, {time:minToClock(start), from:start, until:end, what:finalTitle(f), note:f.room}];
+}
+
+// The next final today that hasn't ended, as a countdown, or "" on days without one.
+function finalCountdown(date, minute){
+  var f = finalsInOrder().filter(function(x){ return x.date===date && finalEnd(x) >= minute; })[0];
+  if(!f) return "";
+  var start = toMin(f.start), title = escapeHtml(finalTitle(f));
+  var head = minute < start ? title+' in '+lengthText(start-minute) : title+' \u2014 until '+minToClock(finalEnd(f));
+  return countdownHtml(head, finalDaySteps(f), minute, date, true);
 }
 
 var GAME_FUEL_STEPS = ["meal", "water", "snack", "refill"];
@@ -3083,7 +3117,7 @@ function loadGameFuelDone(){
   state.gameFuelDone = {};
   Object.keys(saved).forEach(function(key){
     var parts = key.split("|");
-    if(isDateText(parts[0]) && parts[0] >= oldest && GAME_FUEL_STEPS.indexOf(parts[1])>=0 && saved[key]===true) state.gameFuelDone[key] = true;
+    if(isDateText(parts[0]) && parts[0] >= oldest && (GAME_FUEL_STEPS.indexOf(parts[1])>=0 || parts[1].indexOf(FINAL_STEP_PREFIX)===0) && saved[key]===true) state.gameFuelDone[key] = true;
   });
 }
 
@@ -3280,6 +3314,7 @@ function nextUpLines(byDay, now){
   }
 
   lines.push(gameCountdown(events, minute, dateTextOf(now)));
+  lines.push(finalCountdown(dateTextOf(now), minute));
   lines.push(waterLine(events, dateTextOf(now), minute));
   var mealReminder = unplannedMealLine(day, events, minute);
   if(mealReminder) lines.push(mealReminder);
@@ -3464,7 +3499,7 @@ function planStudy(examId){
 
 function dueTodayLines(date, minute){
   return examsOn(date).filter(function(x){
-    return !isTurnedIn(date, x.id) && !(x.time && minute >= toMin(x.time));
+    return !x.final && !isTurnedIn(date, x.id) && !(x.time && minute >= toMin(x.time));
   }).map(function(x){
     var head = x.time ? EXAM_KINDS[x.kind]+' at '+minToClock(toMin(x.time))+':' : EXAM_KINDS[x.kind]+' today:';
     var left = x.time ? ' · in '+lengthText(toMin(x.time) - minute) : '';
