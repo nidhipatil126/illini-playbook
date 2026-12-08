@@ -498,6 +498,7 @@ body.tour-open{padding-bottom:60vh;}
   border:2px solid var(--ink);background:var(--surface);color:var(--ink);box-sizing:border-box;}
 .move-plan .custom-error{margin:0 0 8px;}
 .calendar-import .custom-error{margin:0 0 8px;}
+.date-tag{display:table;margin:3px 0 2px;padding:1px 6px;font-size:12px;font-weight:700;border:1px solid var(--ink-soft);color:var(--ink-soft);}
 .feedback-card h3{margin:0 0 6px;font-size:17px;}
 .feedback-card textarea{display:block;width:100%;min-height:72px;margin:0 0 12px;padding:8px;font:inherit;font-size:15px;
   border:2px solid var(--ink);background:var(--surface);color:var(--ink);box-sizing:border-box;}
@@ -878,6 +879,14 @@ footer.foot{
           <label for="f-notes">Notes</label>
           <input type="text" id="f-notes" placeholder="Bring cleats, Zoom link">
         </div>
+        <div>
+          <label for="f-from">Starts on (optional)</label>
+          <input type="date" id="f-from">
+        </div>
+        <div>
+          <label for="f-to">Ends on (optional)</label>
+          <input type="date" id="f-to">
+        </div>
       </div>
       <div style="margin-top:18px;display:flex;gap:10px;align-items:center;">
         <button type="submit" class="btn" id="submitBtn">Add to board</button>
@@ -1084,6 +1093,7 @@ footer.foot{
       <h4>Add</h4>
       <ul>
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
+        <li><b>Starts on</b> and <b>Ends on</b> (optional) keep a commitment off the week until its first day and after its last, so next semester's classes can be added early. The list tags them "Starts …" or "Ended …", and a calendar import fills them in from the file.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
         <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off). From 2 weeks before your first final, a Finals strip under Next up lists every final still ahead with how many days until each.</li>
         <li><b>Start fresh</b> clears the week. After Start fresh, New semester, a calendar import or pasting a plan, <b>Undo</b> puts everything back for a minute. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
@@ -1442,7 +1452,8 @@ function expandByDay(weeksBack){
   state.commitments.forEach(function(c){
     c.days.forEach(function(d){
       if(!byDay[d]) return;
-      if(isPausedOnBreak(c, dateOfThisWeek(d, weeksBack))) return;
+      var date = dateOfThisWeek(d, weeksBack);
+      if(!activeOn(c, date) || isPausedOnBreak(c, date)) return;
       var change = state.weekChanges[weekChangeKey(d, c.id, weeksBack)];
       if(change && change.skip) return;
       var event = {ref:c, startMin: toMin(c.start), endMin: toMin(c.end)};
@@ -1457,6 +1468,17 @@ function expandByDay(weeksBack){
   });
   DAYS.forEach(function(d){ byDay[d] = byDay[d].concat(finalEvents(dateOfThisWeek(d, weeksBack))); });
   return byDay;
+}
+
+/* Start and end dates: a commitment with a "from" date shows from that day on, and one with a "to"
+   date stops after it, so next semester's classes can be added early and this one's end on time. */
+function activeOn(c, dateText){ return (!c.from || dateText >= c.from) && (!c.to || dateText <= c.to); }
+
+// "Starts Tue, Jan 20", "Ended Fri, Dec 11" or "Until Wed, May 5", or "" for a commitment without dates.
+function commitmentDatesText(c, todayText){
+  if(c.from && c.from > todayText) return 'Starts '+shortDate(c.from)+(c.to ? ' \u00b7 until '+shortDate(c.to) : '');
+  if(c.to && c.to < todayText) return 'Ended '+shortDate(c.to);
+  return c.to ? 'Until '+shortDate(c.to) : '';
 }
 
 /* One-time events: something that happens once this week (a team meeting, a doctor's visit),
@@ -4310,7 +4332,8 @@ function isValidCommitment(c){
   return c && typeof c==="object" && typeof c.id==="string" && c.id &&
     typeof c.title==="string" && c.title.trim() && typeof c.type==="string" &&
     Array.isArray(c.days) && c.days.length>0 && c.days.every(function(d){ return DAYS.indexOf(d)>=0; }) &&
-    /^\d{2}:\d{2}$/.test(c.start) && /^\d{2}:\d{2}$/.test(c.end) && toMin(c.end) > toMin(c.start);
+    /^\d{2}:\d{2}$/.test(c.start) && /^\d{2}:\d{2}$/.test(c.end) && toMin(c.end) > toMin(c.start) &&
+    (c.from===undefined || isDateText(c.from)) && (c.to===undefined || isDateText(c.to));
 }
 
 // Checks pasted text and, if it's a plan, asks before replacing anything.
@@ -4423,10 +4446,8 @@ function parseCalendar(text, today){
     if(rule.FREQ!=="WEEKLY" || (rule.INTERVAL && +rule.INTERVAL!==1)) return;
     var start = icsDate(e.DTSTART);
     if(!start) return;
-    if(rule.UNTIL){
-      var until = /^(\d{4})(\d{2})(\d{2})/.exec(rule.UNTIL);
-      if(until && until[1]+"-"+until[2]+"-"+until[3] < today) return;
-    }
+    var until = rule.UNTIL ? /^(\d{4})(\d{2})(\d{2})/.exec(rule.UNTIL) : null;
+    if(until && until[1]+"-"+until[2]+"-"+until[3] < today) return;
     var end = e.DTEND ? icsDate(e.DTEND) : e.DURATION ? new Date(start.getTime() + icsDurationMin(e.DURATION.value)*60000) : null;
     if(!end || end.toDateString()!==start.toDateString() || end <= start) return;
     // BYDAY is in the calendar's own time zone; a UTC start that lands on another local day moves them all.
@@ -4443,8 +4464,19 @@ function parseCalendar(text, today){
     var title = e.SUMMARY ? icsText(e.SUMMARY.value).slice(0, MAX_IMPORT_TEXT) : "";
     if(!title || !days.length) return;
     var item = {title:title, start:hhmm(start), end:hhmm(end), loc:e.LOCATION ? icsText(e.LOCATION.value).slice(0, MAX_IMPORT_TEXT) : "", days:days};
+    // A series that starts later gets a start date; one with an UNTIL gets an end date.
+    var firstDay = dateTextOf(start);
+    if(firstDay > today) item.from = firstDay;
+    if(rule.UNTIL && until) item.to = until[1]+"-"+until[2]+"-"+until[3];
     var same = merged.filter(function(x){ return x.title===item.title && x.start===item.start && x.end===item.end && x.loc===item.loc; })[0];
-    if(same) days.forEach(function(d){ if(same.days.indexOf(d)<0) same.days.push(d); });
+    if(same){
+      days.forEach(function(d){ if(same.days.indexOf(d)<0) same.days.push(d); });
+      // Split-up events of one class: the earliest start and the latest end cover them all.
+      if(!item.from || (same.from && item.from < same.from)) same.from = item.from;
+      if(!same.from) delete same.from;
+      if(item.to && same.to && item.to > same.to) same.to = item.to;
+      if(!item.to) delete same.to;
+    }
     else merged.push(item);
   });
   merged.forEach(function(item){ item.days.sort(function(a, b){ return DAYS.indexOf(a) - DAYS.indexOf(b); }); });
@@ -4490,7 +4522,8 @@ function importRowHtml(item, i){
     '<label class="pick"><input type="checkbox" data-import-pick="'+i+'"'+(item.chosen ? ' checked' : '')+'>'+
       '<span><b>'+escapeHtml(item.title)+'</b>'+
       '<span class="when">'+item.days.join(" ")+' \u00b7 '+minToClock(toMin(item.start))+'\u2013'+minToClock(toMin(item.end))+
-      (item.loc ? ' \u00b7 '+escapeHtml(item.loc) : '')+(item.added ? ' \u00b7 already added' : '')+'</span></span></label>'+
+      (item.loc ? ' \u00b7 '+escapeHtml(item.loc) : '')+(item.added ? ' \u00b7 already added' : '')+
+      (item.from || item.to ? '<span class="when">'+commitmentDatesText(item, dateTextOf(clockNow()))+'</span>' : '')+'</span></span></label>'+
     '<select data-import-type="'+i+'" aria-label="Type for '+escapeAttr(item.title)+'">'+options+'</select></li>';
 }
 
@@ -4525,8 +4558,10 @@ function addImportedEvents(){
   rememberForUndo("calendarImport", planData());
   var chosen = calendarImport.items.filter(function(item){ return item.chosen; });
   chosen.forEach(function(item){
-    state.commitments.push({id:uid(), title:item.title, type:item.type, start:item.start, end:item.end,
-      days:item.days.slice(), loc:item.loc, notes:""});
+    var added = {id:uid(), title:item.title, type:item.type, start:item.start, end:item.end,
+      days:item.days.slice(), loc:item.loc, notes:""};
+    setCommitmentDates(added, item.from, item.to);
+    state.commitments.push(added);
   });
   saveCommitments();
   calendarImport = {mode:"done", count:chosen.length};
@@ -4615,11 +4650,14 @@ function renderCommitList(){
     return;
   }
   var sorted = state.commitments.slice().sort(function(a,b){ return toMin(a.start)-toMin(b.start); });
+  var today = dateTextOf(clockNow());
   el.innerHTML = sorted.map(function(c){
     var meta = TYPE_META[c.type] || TYPE_META.other;
+    var dates = commitmentDatesText(c, today);
     return '<div class="commit-row">'+
       '<div class="swatch '+meta.cls+'"></div>'+
-      '<div class="info"><b>'+escapeHtml(c.title)+'</b><div class="meta">'+meta.label+' \u00b7 '+c.days.join("/")+' \u00b7 '+fmtTime(c.start)+'\u2013'+fmtTime(c.end)+(c.loc?' \u00b7 '+escapeHtml(c.loc):'')+'</div></div>'+
+      '<div class="info"><b>'+escapeHtml(c.title)+'</b>'+(dates ? '<span class="date-tag">'+dates+'</span>' : '')+
+      '<div class="meta">'+meta.label+' \u00b7 '+c.days.join("/")+' \u00b7 '+fmtTime(c.start)+'\u2013'+fmtTime(c.end)+(c.loc?' \u00b7 '+escapeHtml(c.loc):'')+'</div></div>'+
       '<div class="actions">'+
         '<button class="icon" data-edit="'+c.id+'">Edit</button>'+
         '<button class="icon" data-del="'+c.id+'" style="color:var(--danger);">Delete</button>'+
@@ -4646,6 +4684,8 @@ document.getElementById("commitList").addEventListener("click", function(e){
     document.getElementById("f-end").value = c.end;
     document.getElementById("f-loc").value = c.loc||"";
     document.getElementById("f-notes").value = c.notes||"";
+    document.getElementById("f-from").value = c.from||"";
+    document.getElementById("f-to").value = c.to||"";
     document.querySelectorAll("#dayPick input").forEach(function(inp){
       inp.checked = c.days.indexOf(inp.value)!==-1;
     });
@@ -4659,6 +4699,12 @@ document.getElementById("commitList").addEventListener("click", function(e){
 document.getElementById("cancelEdit").addEventListener("click", function(){
   resetForm();
 });
+
+// Saves only the dates that are set, so commitments without dates look the same as before.
+function setCommitmentDates(c, from, to){
+  if(from) c.from = from; else delete c.from;
+  if(to) c.to = to; else delete c.to;
+}
 
 function resetForm(){
   state.editingId = null;
@@ -4678,6 +4724,8 @@ document.getElementById("commitForm").addEventListener("submit", function(e){
   var end = document.getElementById("f-end").value;
   var loc = document.getElementById("f-loc").value.trim();
   var notes = document.getElementById("f-notes").value.trim();
+  var from = document.getElementById("f-from").value;
+  var to = document.getElementById("f-to").value;
   var days = Array.prototype.slice.call(document.querySelectorAll("#dayPick input:checked")).map(function(i){return i.value;});
   var msg = document.getElementById("formMsg");
 
@@ -4689,13 +4737,23 @@ document.getElementById("commitForm").addEventListener("submit", function(e){
     msg.textContent = "End time needs to be after start time.";
     return;
   }
+  if((from && !isDateText(from)) || (to && !isDateText(to))){
+    msg.textContent = "Pick a full date for Starts on and Ends on, or leave them empty.";
+    return;
+  }
+  if(from && to && to < from){
+    msg.textContent = "Ends on needs to be on or after Starts on.";
+    return;
+  }
   msg.textContent = "";
 
   if(state.editingId){
     var c = state.commitments.find(function(x){ return x.id===state.editingId; });
-    if(c){ c.title=title; c.type=type; c.start=start; c.end=end; c.days=days; c.loc=loc; c.notes=notes; }
+    if(c){ c.title=title; c.type=type; c.start=start; c.end=end; c.days=days; c.loc=loc; c.notes=notes; setCommitmentDates(c, from, to); }
   } else {
-    state.commitments.push({id:uid(), title:title, type:type, start:start, end:end, days:days, loc:loc, notes:notes});
+    var added = {id:uid(), title:title, type:type, start:start, end:end, days:days, loc:loc, notes:notes};
+    setCommitmentDates(added, from, to);
+    state.commitments.push(added);
   }
   saveCommitments();
   resetForm();
