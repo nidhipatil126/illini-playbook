@@ -440,6 +440,8 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .final-goals{margin-top:12px;}
 .behind{color:var(--danger);font-weight:700;}
 .finals-after{margin-top:14px;border-top:2px solid var(--line);padding-top:10px;}
+.end-classes{margin:8px 0 14px;}
+.end-classes p{margin:0 0 6px;}
 .type-lift{background:#8E2F14;color:#fff;}
 .type-game{background:#8A6100;color:#fff;}
 .type-film{background:#1F6F78;color:#fff;}
@@ -1107,7 +1109,7 @@ footer.foot{
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
         <li><b>Starts on</b> and <b>Ends on</b> (optional) keep a commitment off the week until its first day and after its last, so next semester's classes can be added early. The list tags them "Starts …" or "Ended …", and a calendar import fills them in from the file.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
-        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off). From 2 weeks before your first final, a Finals strip under Next up lists every final still ahead with how many days until each.</li>
+        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. One tap then ends every class and study hall without an end date on that day; ones you set up for next semester (starting later) keep going. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off). From 2 weeks before your first final, a Finals strip under Next up lists every final still ahead with how many days until each.</li>
         <li><b>Start fresh</b> clears the week. After Start fresh, New semester, a calendar import or pasting a plan, <b>Undo</b> puts everything back for a minute. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
       </ul>
       <h4>Fuel</h4>
@@ -1578,7 +1580,7 @@ function breakOn(dateText){
   return state.breaks.filter(function(b){ return b.from <= dateText && dateText <= b.to; })[0] || null;
 }
 function isPausedOnBreak(commitment, dateText){
-  return BREAK_PAUSED_TYPES.indexOf(commitment.type)>=0 && (!!breakOn(dateText) || classesOver(dateText));
+  return BREAK_PAUSED_TYPES.indexOf(commitment.type)>=0 && (!!breakOn(dateText) || (classesOver(dateText) && !isNextSemester(commitment)));
 }
 
 function breakRangeText(b){ return b.from===b.to ? shortDate(b.from) : shortDate(b.from)+' – '+shortDate(b.to); }
@@ -1689,6 +1691,43 @@ function lastFinal(){ var list = finalsInOrder(); return list.length ? list[list
 
 // True after the last day of classes: classes, study hall and weekly homework are done.
 function classesOver(dateText){ return !!state.finals.lastClassDay && dateText > state.finals.lastClassDay; }
+// A commitment set up early for next semester: it starts after this semester's last day of classes.
+function isNextSemester(c){ return !!state.finals.lastClassDay && !!c.from && c.from > state.finals.lastClassDay; }
+
+/* End classes with the semester: after the last day of classes is set, one tap gives that date
+   as the end date to every class and study hall still running without one. */
+var endClassesNote = "";
+
+function classesToEnd(){
+  var last = state.finals.lastClassDay;
+  if(!last) return [];
+  return state.commitments.filter(function(c){
+    return SEMESTER_TYPES.indexOf(c.type)>=0 && !c.to && !isNextSemester(c);
+  });
+}
+
+function endClassesOffer(){
+  var list = classesToEnd();
+  var last = state.finals.lastClassDay;
+  if(!last) return '';
+  if(endClassesNote && !list.length) return '<div class="end-classes" role="status"><p><b>'+endClassesNote+'</b> They show \u201cUntil '+shortDate(last)+'\u201d on your list of commitments.</p>'+
+    (canUndo("endClasses") ? '<div class="start-fresh-actions">'+undoButton("endClasses")+'</div>' : '')+'</div>';
+  if(!list.length) return undoneCard==="endClasses" ? '<div class="end-classes">'+undoneNote("endClasses")+'</div>' : '';
+  return '<div class="end-classes">'+undoneNote("endClasses")+
+    '<p>Set '+shortDate(last)+' as the end date for '+(list.length===1 ? 'this' : 'these')+', so they don\u2019t carry into next semester: '+
+    list.map(function(c){ return escapeHtml(c.title); }).join(', ')+'.</p>'+
+    '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-end-classes>End '+semesterCountText(list)+' on '+shortDate(last)+'</button></div></div>';
+}
+
+function endClasses(){
+  var list = classesToEnd();
+  if(!list.length) return;
+  rememberForUndo("endClasses", planData());
+  list.forEach(function(c){ c.to = state.finals.lastClassDay; });
+  saveCommitments();
+  endClassesNote = 'Ended '+semesterCountText(list)+' on '+shortDate(state.finals.lastClassDay)+'.';
+  renderFinals(); renderCommitList(); renderSchedule();
+}
 
 function finalTitle(f){ return /final$/i.test(f.course) ? f.course : f.course+" final"; }
 function finalEnd(f){ return Math.min(toMin(f.start) + FINAL_MIN, LAST_MINUTE); }
@@ -1784,6 +1823,7 @@ function renderFinals(){
   el.innerHTML = '<h3>Finals</h3>'+
     '<p>After your last day of classes, classes and weekly homework stop (training stays). Each final blocks 3 hours on its day, and free gaps lead with studying for your next final.</p>'+
     '<div class="change-times finals-last-day"><label>Last day of classes<input type="date" data-finals-last-class value="'+(state.finals.lastClassDay || '')+'"></label></div>'+
+    '<div id="endClassesOffer">'+endClassesOffer()+'</div>'+
     rows+form+winterBreakOffer()+newSemesterOffer();
 }
 
@@ -1807,8 +1847,9 @@ var SEMESTER_TYPES = ["class", "studyhall"];
 var newSemesterConfirming = false;
 var newSemesterNote = "";
 
+// This semester's classes and study hall; ones set up early for next semester aren't included.
 function semesterCommitments(){
-  return state.commitments.filter(function(c){ return SEMESTER_TYPES.indexOf(c.type)>=0; });
+  return state.commitments.filter(function(c){ return SEMESTER_TYPES.indexOf(c.type)>=0 && !isNextSemester(c); });
 }
 
 // "5 classes and 1 study hall", leaving out a type with none.
@@ -1851,7 +1892,7 @@ function startNewSemester(){
   state.grocery = {own:[], checked:{}};
   saveCommitments(); saveWeekChanges(); saveFinals(); saveExams(); saveGrocery();
   [TURNED_IN_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, WEEK_PICKS_KEY, ACTIVITY_DONE_KEY, MEAL_EATEN_KEY, GAME_FUEL_KEY].forEach(function(key){ savePickMap(key, {}); });
-  newSemesterConfirming = false;
+  newSemesterConfirming = false; endClassesNote = "";
   newSemesterNote = 'Removed '+semesterCountText(semester)+'. Add your new classes under Add a commitment above.';
   renderFinals(); renderCommitList(); renderExamList(); renderSchedule();
 }
@@ -1899,6 +1940,7 @@ document.getElementById("finals").addEventListener("click", function(ev){
   if(ev.target.closest("[data-new-semester]")){ newSemesterConfirming = true; renderFinals(); }
   if(ev.target.closest("[data-new-semester-cancel]")){ newSemesterConfirming = false; renderFinals(); }
   if(ev.target.closest("[data-new-semester-yes]")) startNewSemester();
+  if(ev.target.closest("[data-end-classes]")) endClasses();
   var removeBtn = ev.target.closest("[data-final-remove]");
   if(removeBtn){
     state.finals.list = state.finals.list.filter(function(f){ return f.id!==removeBtn.dataset.finalRemove; });
@@ -1919,7 +1961,10 @@ document.getElementById("finals").addEventListener("change", function(ev){
   var input = ev.target.closest("[data-finals-last-class]");
   if(!input) return;
   state.finals.lastClassDay = isDateText(input.value) ? input.value : null;
+  endClassesNote = "";
   saveFinals();
+  // Only the offer under the date changes, so typing a date isn't interrupted.
+  document.getElementById("endClassesOffer").innerHTML = endClassesOffer();
   renderSchedule();
 });
 
@@ -4435,7 +4480,7 @@ function undoLast(){
   if(!applyPlanData(undoState.data)) return;
   undoState = null;
   undoneCard = card;
-  startFreshConfirming = false; newSemesterConfirming = false; newSemesterNote = "";
+  startFreshConfirming = false; newSemesterConfirming = false; newSemesterNote = ""; endClassesNote = "";
   startFreshMessage = card==="startFresh" ? {text:"Undone.", count:state.commitments.length} : {text:"", count:-1};
   if(card==="calendarImport") calendarImport = {mode:"idle"};
   if(card==="movePlan") movePlan = {mode:"idle"};
@@ -4771,6 +4816,9 @@ function loadSampleWeek(){
 }
 
 function renderCommitList(){
+  // Adding or editing a class can change who the Finals card offers to end.
+  var endOffer = document.getElementById("endClassesOffer");
+  if(endOffer) endOffer.innerHTML = endClassesOffer();
   renderStartFresh();
   var el = document.getElementById("commitList");
   var summaryEl = document.getElementById("commitSummary");
