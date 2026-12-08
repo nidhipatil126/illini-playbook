@@ -243,6 +243,9 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .next-up .done-btn,.next-up .pick-btn{margin:0 0 0 6px;padding:2px 8px;font-size:12px;vertical-align:middle;}
 .day-detail{border:2px solid var(--line);background:var(--day-tile, var(--surface));padding:14px 16px 10px;margin:-10px 0 26px;}
 .day-detail-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;}
+.day-detail-head .head-actions{display:flex;gap:8px;}
+.share-note{margin:0 0 10px;font-size:14px;}
+.share-note textarea{width:100%;min-height:140px;font-size:13px;margin-top:6px;}
 .day-detail-head h3{margin:0;font-family:var(--font-display);font-size:24px;font-weight:600;line-height:1.1;}
 .day-detail-row{display:flex;align-items:stretch;gap:10px;padding:6px 0;border-top:1px solid var(--line);font-size:14px;}
 .day-detail-row .time{flex:none;width:122px;color:var(--ink-soft);font-weight:600;font-size:13px;white-space:nowrap;}
@@ -1077,6 +1080,7 @@ footer.foot{
         <li><b>Tap a day tile</b> to open its plan: commitments, free gaps, and something to do in each gap. Pick an idea from the menu and tap <b>Mark done</b> when it’s done, or choose <b>Something else…</b> to type your own.</li>
         <li>A pick is for <b>Just this week</b> unless you switch it to <b>Every week</b> under the menu.</li>
         <li><b>Change this week</b> on a commitment skips it or moves its time for this week only. <b>+ Add one-time event</b> adds something to just that day.</li>
+        <li><b>Share</b> on an open day sends its times (and game-day fuel) as text to a coach, teammate or parent, or copies it where your browser can’t share.</li>
         <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist, the gap before it lists packing first, and the gap after it lists a real meal first.</li>
         <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and Grow (career) ideas first, and the wake-up is your break wake time (9 AM unless you pick another, 7–10 AM, in the Breaks card) unless something starts earlier. Each break day, Next up shows a <b>Break routine</b>: your wake-up, an hour to move or train and half an hour outside, each in a free gap, to check off. On the last day, Next up says classes start tomorrow.</li>
         <li><b>Next week</b> (switch above the day tiles) shows next week’s days with its busiest day, earliest start, exams, breaks and travel. It’s a look only; pick ideas once the week starts.</li>
@@ -3091,7 +3095,9 @@ function renderDayDetail(byDay, weeksBack){
     : rows.map(function(r){ return r.html; }).join("");
   el.innerHTML = '<div class="day-detail" role="region" aria-label="'+DAY_FULL[day]+' details">'+
     '<div class="day-detail-head"><h3>'+DAY_FULL[day]+'</h3>'+
-    '<button type="button" class="btn secondary" data-close-day>Close</button></div>'+
+    '<span class="head-actions"><button type="button" class="btn secondary" data-share-day aria-label="Share '+DAY_FULL[day]+'">Share</button>'+
+    '<button type="button" class="btn secondary" data-close-day>Close</button></span></div>'+
+    shareNote(day)+
     wakeLine(events.slice().sort(function(a,b){ return a.startMin-b.startMin; }), dateText)+
     breakBanner(dateText)+
     examLines(examsOn(dateText))+
@@ -3340,6 +3346,48 @@ function gameFuelCard(events){
     }).join("")+'</ol></div>';
 }
 
+/* Share my day: a day's commitments (and game-day fuel times) as plain text for a coach,
+   teammate or parent. Uses the phone's share sheet, or copies where sharing isn't available. */
+var dayShare = {day:null, mode:"", text:""}; // the open day's share result: "shared", "copied" or "fallback"
+
+function dayShareText(day, events, dateText){
+  var sorted = events.slice().sort(function(a,b){ return a.startMin-b.startMin; });
+  var lines = [DAY_FULL[day]+", "+shortDate(dateText).replace(/^\w+, /, "")];
+  if(!sorted.length) lines.push("Nothing scheduled.");
+  sorted.forEach(function(e){
+    lines.push(minToClock(e.startMin)+"\u2013"+minToClock(e.endMin)+" "+e.ref.title+(e.ref.loc ? " ("+e.ref.loc+")" : ""));
+  });
+  var fuel = gameDayFuel(events);
+  if(fuel){
+    lines.push("", "Game-day fuel");
+    fuel.filter(function(step){ return !step.isGame; }).forEach(function(step){ lines.push(step.time+" "+step.what); });
+  }
+  return lines.join("\n");
+}
+
+function shareNote(day){
+  if(dayShare.day!==day) return "";
+  if(dayShare.mode==="shared") return '<p class="share-note" role="status"><b>Shared.</b></p>';
+  if(dayShare.mode==="copied") return '<p class="share-note" role="status"><b>Copied.</b> Paste it into a text or email.</p>';
+  return '<div class="share-note" role="status">Your browser didn\u2019t allow copying automatically. Select all the text below and copy it.'+
+    '<textarea readonly aria-label="'+DAY_FULL[day]+' as text">'+escapeHtml(dayShare.text)+'</textarea></div>';
+}
+
+function shareDay(day){
+  var text = dayShareText(day, expandByDay()[day], dateOfThisWeek(day));
+  var show = function(mode){ dayShare = {day:day, mode:mode, text:text}; renderSchedule(); };
+  var copy = function(){
+    if(!navigator.clipboard || !navigator.clipboard.writeText){ show("fallback"); return; }
+    navigator.clipboard.writeText(text).then(function(){ show("copied"); }, function(){ show("fallback"); });
+  };
+  if(!navigator.share){ copy(); return; }
+  navigator.share({title:DAY_FULL[day]+" schedule", text:text}).then(function(){ show("shared"); }, function(err){
+    // Closing the share sheet isn't an error worth showing.
+    if(err && err.name==="AbortError") return;
+    copy();
+  });
+}
+
 function examLines(exams){
   if(!exams.length) return "";
   return '<ul class="day-exams">'+exams.map(function(x){
@@ -3366,6 +3414,7 @@ function doneButton(key, isDone, isCustom){
 
 function toggleDay(day){
   state.selectedDay = state.selectedDay===day ? null : day;
+  dayShare = {day:null, mode:"", text:""};
   state.changeFormFor = null;
   state.oneTimeFormOpen = false;
   renderSchedule();
@@ -5689,6 +5738,7 @@ function init(){
   });
   document.getElementById("dayDetail").addEventListener("click", function(ev){
     if(ev.target.closest("[data-close-day]")) toggleDay(state.selectedDay);
+    if(ev.target.closest("[data-share-day]")) shareDay(state.selectedDay);
     var eatenBtn = ev.target.closest("[data-eaten-gap]");
     if(eatenBtn) toggleMealEaten(eatenBtn.dataset.eatenGap);
     var doneBtn = ev.target.closest("[data-done-gap]");
