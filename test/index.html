@@ -292,6 +292,14 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .grocery-card li.is-checked .item{text-decoration:line-through;color:var(--ink-soft);}
 .grocery-card li small{display:block;font-size:12px;font-weight:400;color:var(--ink-soft);}
 .grocery-card .grocery-remove{background:none;border:none;font:inherit;font-size:13px;font-weight:700;color:var(--danger);cursor:pointer;}
+.packing{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);}
+.packing h5{margin:0 0 4px;font-size:15px;}
+.packing ul{list-style:none;margin:0 0 8px;padding:0;}
+.packing li{display:flex;align-items:center;gap:10px;padding:5px 0;}
+.packing li label{flex:1;display:flex;align-items:center;gap:10px;cursor:pointer;margin:0;text-transform:none;letter-spacing:0;font-weight:400;font-size:15px;color:var(--ink);}
+.packing li input[type=checkbox]{width:20px;height:20px;flex:none;}
+.packing li.is-checked .item{text-decoration:line-through;color:var(--ink-soft);}
+.packing .grocery-remove{background:none;border:none;font:inherit;font-size:13px;font-weight:700;color:var(--danger);cursor:pointer;}
 .grocery-add{display:flex;gap:8px;flex-wrap:wrap;}
 .grocery-add input{flex:1;min-width:140px;padding:6px 8px;font:inherit;font-size:14px;border:2px solid var(--ink);background:var(--surface);color:var(--ink);}
 .idea-select{display:block;width:100%;max-width:320px;margin-top:6px;font:inherit;font-size:13.5px;font-weight:600;
@@ -1081,7 +1089,7 @@ footer.foot{
         <li>A pick is for <b>Just this week</b> unless you switch it to <b>Every week</b> under the menu.</li>
         <li><b>Change this week</b> on a commitment skips it or moves its time for this week only. <b>+ Add one-time event</b> adds something to just that day.</li>
         <li><b>Share</b> on an open day sends its times (and game-day fuel) as text to a coach, teammate or parent, or copies it where your browser can’t share.</li>
-        <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist, the gap before it lists packing first, and the gap after it lists a real meal first.</li>
+        <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist with your <b>packing list</b> (it starts with athlete basics; add or remove items, and each trip starts unchecked), the gap before it lists packing first, and the gap after it lists a real meal first.</li>
         <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and Grow (career) ideas first, and the wake-up is your break wake time (9 AM unless you pick another, 7–10 AM, in the Breaks card) unless something starts earlier. Each break day, Next up shows a <b>Break routine</b>: your wake-up, an hour to move or train and half an hour outside, each in a free gap, to check off. On the last day, Next up says classes start tomorrow.</li>
         <li><b>Next week</b> (switch above the day tiles) shows next week’s days with its busiest day, earliest start, exams, breaks and travel. It’s a look only; pick ideas once the week starts.</li>
         <li>Gaps between 1 and 4 PM list pick-me-ups first for the afternoon energy dip. From 3 days before an exam or deadline (1 day before a weekly one), study ideas come first.</li>
@@ -1253,6 +1261,7 @@ var BREAKS_KEY = STORAGE_PREFIX + "illini-playbook-breaks-v1";
 var GROCERY_KEY = STORAGE_PREFIX + "illini-playbook-grocery-v1";
 var GAME_FUEL_KEY = STORAGE_PREFIX + "illini-playbook-game-fuel-v1";
 var WATER_LOG_KEY = STORAGE_PREFIX + "illini-playbook-water-log-v1";
+var PACKING_KEY = STORAGE_PREFIX + "illini-playbook-packing-v1";
 if (IS_TEST_COPY) {
   var testBanner = document.createElement("p");
   testBanner.className = "test-copy-banner";
@@ -1314,6 +1323,7 @@ var state = {
   goals: {},            // group -> weekly goal in minutes (recover, study, grow, rest); missing means no goal
   goalsFormOpen: false, // whether Recap's weekly goals form is showing
   onTeam: true,         // false in non-athlete mode: no NCAA hours or game fuel in Recap, Move ideas instead of recovery
+  packing: {items:[], checked:{}}, // items: what to pack on every trip; checked: "travel date|item" -> true
   grocery: {own:[], checked:{}}, // own: item names typed in; checked: "monday date|item" -> true
   gameFuelDone: {},     // "date|step" (meal, water, snack, refill, final-<id> for a final's meal, break-move or break-outside) -> true when checked off
   waterLog: {},         // date -> 16 oz bottles drunk that day
@@ -2130,13 +2140,83 @@ function travelIdeas(ideas, side, gapMinutes){
   return first.concat(ideas.filter(function(i){ return first.indexOf(i)<0; }));
 }
 
-function travelCard(events){
+function travelCard(events, dateText){
   if(!events.some(function(e){ return e.ref.type==="travel"; })) return "";
   return '<div class="game-fuel travel-card" aria-label="Travel checklist"><h4>Travel day</h4><ol>'+
     '<li><span>Pack snacks<small>Fruit, granola bars, a PB sandwich</small></span></li>'+
     '<li><span>Two full water bottles<small>Sip the whole way</small></span></li>'+
     '<li><span>Eat a real meal within 2h of arriving<small>Carbs + protein to recover from sitting</small></span></li>'+
-    '</ol></div>';
+    '</ol>'+packingList(dateText)+'</div>';
+}
+
+/* Packing list: one list of items, kept between trips, with checks saved per travel day,
+   so each trip starts unchecked. It starts with athlete basics until it's changed. */
+var PACKING_STARTER = ["Uniform", "Shoes", "Warm-ups", "Phone charger", "Student ID", "Headphones", "Homework"];
+var MAX_PACKING_ITEM = 40, MAX_PACKING_ITEMS = 30;
+var packingError = "";
+
+function loadPacking(){
+  var saved;
+  try{ saved = JSON.parse(localStorage.getItem(PACKING_KEY)); }
+  catch(e){ saved = null; /* unreadable — start from the basics */ }
+  var items = saved && Array.isArray(saved.items)
+    ? saved.items.filter(function(x){ return typeof x==="string" && x.trim(); }).slice(0, MAX_PACKING_ITEMS)
+    : PACKING_STARTER.slice();
+  // Checks for trips before this week are done with.
+  var weekStart = dateOfThisWeek("Mon"), checked = {};
+  if(saved && saved.checked && typeof saved.checked==="object"){
+    Object.keys(saved.checked).forEach(function(key){
+      var date = key.split("|")[0];
+      if(isDateText(date) && date>=weekStart && saved.checked[key]===true) checked[key] = true;
+    });
+  }
+  state.packing = {items:items, checked:checked};
+}
+function savePacking(){
+  try{ localStorage.setItem(PACKING_KEY, JSON.stringify(state.packing)); }
+  catch(e){ /* storage unavailable — the list still holds for this session */ }
+}
+
+function packingList(dateText){
+  var items = state.packing.items;
+  var packed = items.filter(function(item){ return state.packing.checked[dateText+"|"+item]; }).length;
+  return '<div class="packing" data-packing-date="'+escapeAttr(dateText)+'"><h5>Packing list'+(items.length ? ' \u00b7 '+packed+' of '+items.length+' packed' : '')+'</h5>'+
+    (items.length ? '<ul>'+items.map(function(item){
+      var isPacked = !!state.packing.checked[dateText+"|"+item];
+      return '<li class="'+(isPacked ? 'is-checked' : '')+'"><label><input type="checkbox" data-pack-check="'+escapeAttr(item)+'"'+(isPacked ? ' checked' : '')+'>'+
+        '<span class="item">'+escapeHtml(item)+'</span></label>'+
+        '<button type="button" class="grocery-remove" data-pack-remove="'+escapeAttr(item)+'" aria-label="Remove '+escapeAttr(item)+' from the packing list">Remove</button></li>';
+    }).join("")+'</ul>' : '<p class="empty-note">Nothing to pack yet. Add what you bring on every trip.</p>')+
+    '<div class="grocery-add"><input type="text" data-pack-new maxlength="'+MAX_PACKING_ITEM+'" placeholder="Add an item, like Ice pack" aria-label="New packing item">'+
+    '<button type="button" class="btn secondary" data-pack-add>Add</button></div>'+
+    '<p class="custom-error" role="alert">'+escapeHtml(packingError)+'</p></div>';
+}
+
+function togglePacked(dateText, item){
+  var key = dateText+"|"+item;
+  if(state.packing.checked[key]) delete state.packing.checked[key];
+  else state.packing.checked[key] = true;
+  packingError = "";
+  savePacking(); renderSchedule();
+}
+
+function addPackingItem(box){
+  var item = box.querySelector("[data-pack-new]").value.trim().slice(0, MAX_PACKING_ITEM);
+  packingError = "";
+  if(!item) packingError = "Type an item first.";
+  else if(state.packing.items.some(function(x){ return x.toLowerCase()===item.toLowerCase(); })) packingError = item+" is already on the list.";
+  else if(state.packing.items.length >= MAX_PACKING_ITEMS) packingError = "The list is full. Remove an item first.";
+  else { state.packing.items.push(item); savePacking(); }
+  renderSchedule();
+  var input = document.querySelector("#dayDetail [data-pack-new]");
+  if(input){ input.focus(); if(packingError) input.value = item; }
+}
+
+function removePackingItem(item){
+  state.packing.items = state.packing.items.filter(function(x){ return x!==item; });
+  Object.keys(state.packing.checked).forEach(function(key){ if(key.split("|").slice(1).join("|")===item) delete state.packing.checked[key]; });
+  packingError = "";
+  savePacking(); renderSchedule();
 }
 
 /* Afternoon energy dip: a gap that overlaps 1-4 PM lists pick-me-ups first. */
@@ -3103,7 +3183,7 @@ function renderDayDetail(byDay, weeksBack){
     examLines(examsOn(dateText))+
     (soon ? '<p class="study-first-note">'+escapeHtml(soon.exam.name)+' '+
       (soon.days===0 ? 'is today' : 'in '+soon.days+' day'+(soon.days>1?'s':''))+' \u2014 Study ideas are listed first.</p>' : '')+
-    gameFuelCard(events)+travelCard(events)+body+
+    gameFuelCard(events)+travelCard(events, dateText)+body+
     '<div class="one-time-add">'+(state.oneTimeFormOpen ? oneTimeForm()
       : '<button type="button" class="btn secondary" data-one-time-open>+ Add one-time event</button>')+'</div>'+
     '</div>';
@@ -3147,7 +3227,7 @@ function aheadDayDetail(day, events, dateText){
     wakeLine(sorted, dateText)+
     breakBanner(dateText)+
     examLines(examsOn(dateText))+
-    gameFuelCard(events)+travelCard(events)+
+    gameFuelCard(events)+travelCard(events, dateText)+
     (events.length || examsInWindow(dateText).length ? rows.map(function(r){ return r.html; }).join("") : '<p class="empty-note">Free day — nothing scheduled.</p>')+
     '<p class="ahead-note">Plans made here are for next week only. Mark them done once the week starts.</p>'+
     '</div>';
@@ -4264,6 +4344,7 @@ function startFresh(){
   state.oneTimeEvents = []; state.oneTimeFormOpen = false; state.sleepLog = {}; state.energyLog = {};
   state.breaks = []; state.breakFormOpen = false; state.finals = {lastClassDay:null, list:[]}; state.finalFormOpen = false; state.timer = null; state.timerDone = null; saveTimer();
   state.turnedIn = {}; savePickMap(TURNED_IN_KEY, {}); state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
+  state.packing.checked = {}; savePacking();
   state.expandedGaps = {}; state.selectedDay = null; state.customFormGap = null;
   saveCommitments();
   [PICKS_KEY, ACTIVITY_PICKS_KEY, WEEK_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY, MEAL_EATEN_KEY, WEEK_CHANGES_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, GAME_FUEL_KEY, WATER_LOG_KEY].forEach(function(key){ savePickMap(key, {}); });
@@ -4287,7 +4368,7 @@ var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
   return [STORAGE_KEY, PROFILE_KEY, AVOID_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
-    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY];
+    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY, PACKING_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
 
@@ -5631,6 +5712,7 @@ function loadSavedPlan(){
   loadGrocery();
   loadGameFuelDone();
   loadWaterLog();
+  loadPacking();
 }
 
 function init(){
@@ -5739,6 +5821,12 @@ function init(){
   document.getElementById("dayDetail").addEventListener("click", function(ev){
     if(ev.target.closest("[data-close-day]")) toggleDay(state.selectedDay);
     if(ev.target.closest("[data-share-day]")) shareDay(state.selectedDay);
+    var packBox = ev.target.closest("[data-packing-date]");
+    var packCheck = ev.target.closest("[data-pack-check]");
+    if(packCheck) togglePacked(packBox.dataset.packingDate, packCheck.dataset.packCheck);
+    var packRemove = ev.target.closest("[data-pack-remove]");
+    if(packRemove) removePackingItem(packRemove.dataset.packRemove);
+    if(ev.target.closest("[data-pack-add]")) addPackingItem(packBox);
     var eatenBtn = ev.target.closest("[data-eaten-gap]");
     if(eatenBtn) toggleMealEaten(eatenBtn.dataset.eatenGap);
     var doneBtn = ev.target.closest("[data-done-gap]");
@@ -5774,6 +5862,7 @@ function init(){
     if(form && ev.key==="Enter" && ev.target.tagName==="INPUT"){ ev.preventDefault(); saveCustomIdea(form); }
     var oneTimeFormEl = ev.target.closest(".one-time-form");
     if(oneTimeFormEl && ev.key==="Enter" && ev.target.tagName==="INPUT"){ ev.preventDefault(); saveOneTimeEvent(oneTimeFormEl, state.selectedDay); }
+    if(ev.key==="Enter" && ev.target.closest("[data-pack-new]")){ ev.preventDefault(); addPackingItem(ev.target.closest("[data-packing-date]")); }
   });
   document.getElementById("grocery").addEventListener("click", function(ev){
     if(ev.target.closest("[data-grocery-add]")) addGroceryItem();
