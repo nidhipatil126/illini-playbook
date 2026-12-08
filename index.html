@@ -282,6 +282,8 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .ahead-note{margin:10px 0 0;font-size:13px;color:var(--ink-soft);}
 .ahead-weekly{margin-top:4px;font-size:12.5px;color:var(--ink-soft);}
 /* Grocery list on Fuel: snacks this week's games, travel and snack picks need, plus your own items. */
+.card-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:4px;}
+.grocery-card .card-head h3{margin:0;}
 .grocery-card h3{margin:0 0 4px;font-family:var(--font-display);font-size:20px;}
 .grocery-card ul{list-style:none;margin:0 0 10px;padding:0;}
 .grocery-card li{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line);}
@@ -1114,7 +1116,7 @@ footer.foot{
       </ul>
       <h4>Fuel</h4>
       <ul>
-        <li><b>Grocery list:</b> snacks this week’s games, travel and snack picks need, plus your own items. Checks reset each Monday.</li>
+        <li><b>Grocery list:</b> snacks this week’s games, travel and snack picks need, plus your own items. Checks reset each Monday. <b>Share</b> sends what’s still unchecked to a roommate.</li>
         <li>Dining hall dishes for each meal gap, from that day’s real University Housing menus, updated every morning. Main dishes come first, taking turns between halls. Days with no real menu show example foods matched to a goal from your weight and training load (explained below).</li>
         <li><b>Food I avoid</b> (under your weight): hides dishes that contain an allergen you tick, or that lack a diet label you tick, on Fuel and Dining, and says how many were hidden. Example foods have no labels, so they’re hidden too.</li>
       </ul>
@@ -3490,27 +3492,35 @@ function dayShareText(day, events, dateText){
   return lines.join("\n");
 }
 
-function shareNote(day){
-  if(dayShare.day!==day) return "";
-  if(dayShare.mode==="shared") return '<p class="share-note" role="status"><b>Shared.</b></p>';
-  if(dayShare.mode==="copied") return '<p class="share-note" role="status"><b>Copied.</b> Paste it into a text or email.</p>';
+// What a Share button shows after it's tapped: "shared", "copied" or "fallback" (the text to copy by hand).
+function shareNoteHtml(mode, text, label){
+  if(mode==="shared") return '<p class="share-note" role="status"><b>Shared.</b></p>';
+  if(mode==="copied") return '<p class="share-note" role="status"><b>Copied.</b> Paste it into a text or email.</p>';
   return '<div class="share-note" role="status">Your browser didn\u2019t allow copying automatically. Select all the text below and copy it.'+
-    '<textarea readonly aria-label="'+DAY_FULL[day]+' as text">'+escapeHtml(dayShare.text)+'</textarea></div>';
+    '<textarea readonly aria-label="'+escapeAttr(label)+'">'+escapeHtml(text)+'</textarea></div>';
 }
 
-function shareDay(day){
-  var text = dayShareText(day, expandByDay()[day], dateOfThisWeek(day));
-  var show = function(mode){ dayShare = {day:day, mode:mode, text:text}; renderSchedule(); };
+// Opens the phone's share sheet, or copies where sharing isn't available; show(mode) reports how it went.
+function shareOrCopy(title, text, show){
   var copy = function(){
     if(!navigator.clipboard || !navigator.clipboard.writeText){ show("fallback"); return; }
     navigator.clipboard.writeText(text).then(function(){ show("copied"); }, function(){ show("fallback"); });
   };
   if(!navigator.share){ copy(); return; }
-  navigator.share({title:DAY_FULL[day]+" schedule", text:text}).then(function(){ show("shared"); }, function(err){
+  navigator.share({title:title, text:text}).then(function(){ show("shared"); }, function(err){
     // Closing the share sheet isn't an error worth showing.
     if(err && err.name==="AbortError") return;
     copy();
   });
+}
+
+function shareNote(day){
+  return dayShare.day===day ? shareNoteHtml(dayShare.mode, dayShare.text, DAY_FULL[day]+' as text') : "";
+}
+
+function shareDay(day){
+  var text = dayShareText(day, expandByDay()[day], dateOfThisWeek(day));
+  shareOrCopy(DAY_FULL[day]+" schedule", text, function(mode){ dayShare = {day:day, mode:mode, text:text}; renderSchedule(); });
 }
 
 function examLines(exams){
@@ -5322,14 +5332,34 @@ function groceryRow(item, note, isOwn){
     '</li>';
 }
 
+// Sharing the grocery list sends only what's still to buy, as plain item names.
+var groceryShare = {mode:"", text:""};
+
+function groceriesToBuy(){
+  var suggested = suggestedGroceries(expandByDay()).map(function(x){ return x.item; });
+  var own = state.grocery.own.filter(function(item){ return suggested.indexOf(item)<0; });
+  return suggested.concat(own).filter(function(item){ return !state.grocery.checked[groceryCheckKey(item)]; });
+}
+
+function shareGroceries(){
+  var items = groceriesToBuy();
+  groceryShare = {mode:"", text:""};
+  if(!items.length){ renderGrocery("Nothing left to buy. Everything on the list is checked off."); return; }
+  var text = "Grocery list\n"+items.map(function(item){ return "- "+item; }).join("\n");
+  shareOrCopy("Grocery list", text, function(mode){ groceryShare = {mode:mode, text:text}; renderGrocery(); });
+}
+
 function renderGrocery(error){
   var el = document.getElementById("grocery");
+  if(error) groceryShare = {mode:"", text:""};
   var suggested = suggestedGroceries(expandByDay());
   var suggestedNames = suggested.map(function(x){ return x.item; });
   var own = state.grocery.own.filter(function(item){ return suggestedNames.indexOf(item)<0; });
   var rows = suggested.map(function(x){ return groceryRow(x.item, 'For '+x.reasons.join(', '), false); })
     .concat(own.map(function(item){ return groceryRow(item, '', true); }));
-  el.innerHTML = '<h3>Grocery list</h3>'+
+  el.innerHTML = '<div class="card-head"><h3>Grocery list</h3>'+
+    '<button type="button" class="btn secondary" data-grocery-share aria-label="Share the grocery list">Share</button></div>'+
+    (groceryShare.mode ? shareNoteHtml(groceryShare.mode, groceryShare.text, 'Grocery list as text') : '')+
     '<p>Snacks for this week’s games, travel and snack picks. Checks reset each Monday.</p>'+
     (rows.length ? '<ul>'+rows.join("")+'</ul>' : '<p class="empty-note">Nothing yet. Games, travel and snack picks add items here, or add your own.</p>')+
     '<div class="grocery-add"><input type="text" data-grocery-new maxlength="'+MAX_GROCERY_ITEM+'" placeholder="Add an item, like Milk" aria-label="New grocery item">'+
@@ -5913,12 +5943,15 @@ function init(){
     if(ev.key==="Enter" && ev.target.closest("[data-pack-new]")){ ev.preventDefault(); addPackingItem(ev.target.closest("[data-packing-date]")); }
   });
   document.getElementById("grocery").addEventListener("click", function(ev){
+    if(ev.target.closest("[data-grocery-share]")){ shareGroceries(); return; }
+    groceryShare = {mode:"", text:""};
     if(ev.target.closest("[data-grocery-add]")) addGroceryItem();
     var removeBtn = ev.target.closest("[data-grocery-remove]");
     if(removeBtn) removeGroceryItem(removeBtn.dataset.groceryRemove);
   });
   document.getElementById("grocery").addEventListener("change", function(ev){
     var box = ev.target.closest("[data-grocery-check]");
+    groceryShare = {mode:"", text:""};
     if(box) toggleGroceryItem(box.dataset.groceryCheck);
   });
   document.getElementById("grocery").addEventListener("keydown", function(ev){
