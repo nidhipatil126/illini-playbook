@@ -689,6 +689,7 @@ details.acc .acc-body{padding:14px 16px;}
 /* Each numbered section is its own panel so the splits are obvious. Flat (no shadow): not tappable. */
 /* ============ RECAP TAB (numbers are display only, so flat; only "Plan" buttons are raised) ============ */
 .recap-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:24px;}
+.recap-stats.semester{grid-template-columns:1fr 2fr;}
 .recap-stat{border:1.5px solid var(--line);background:var(--day-tile, var(--surface));padding:12px 14px;}
 .recap-stat .label{font-size:12px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;color:var(--ink-soft);}
 .recap-stat .value{font-family:var(--font-display);font-size:30px;line-height:1.1;margin-top:4px;}
@@ -758,7 +759,7 @@ details.acc .acc-body{padding:14px 16px;}
 .sleep-key{font-size:12.5px;color:var(--ink-soft);margin:0 0 24px;}
 .recap-note{margin:8px 0 0;font-size:13.5px;color:var(--ink-soft);}
 .recap-break{margin:0 0 16px;padding:8px 12px;font-size:14px;border-left:4px solid var(--navy);background:var(--surface-2);}
-@media (max-width:560px){ .recap-stats{grid-template-columns:1fr;} }
+@media (max-width:560px){ .recap-stats, .recap-stats.semester{grid-template-columns:1fr;} }
 
 .info-section{background:var(--surface);border-left:5px solid var(--orange);padding:16px 20px 8px;margin-bottom:22px;max-width:76ch;}
 .info-section h3{font-family:var(--font-display);font-size:25px;font-weight:600;letter-spacing:.3px;margin:0 0 6px;line-height:1.1;color:var(--navy);}
@@ -1046,7 +1047,8 @@ footer.foot{
   <!-- ============ RECAP TAB ============ -->
   <section class="tab" id="tab-recap">
     <h2 class="section-title">Week recap</h2>
-    <p class="section-sub">This week so far: your plans, check-ins and hours, plus how last week went. Picks come from the day panel on Schedule and from Fuel.</p>
+    <p class="section-sub">This week so far: your plans, check-ins and hours, plus how last week went. Semester so far, at the top, adds up everything since your first check-in. Picks come from the day panel on Schedule and from Fuel.</p>
+    <div id="recapSemester"></div>
     <div id="recapBreak"></div>
     <h3 class="recap-heading">Weekly goals</h3>
     <div id="recapGoals" aria-live="polite"></div>
@@ -1122,6 +1124,7 @@ footer.foot{
       </ul>
       <h4>Recap</h4>
       <ul>
+        <li><b>Semester so far</b> (at the top): how many weeks you’ve checked in since your first check-in, and every gap plan you marked done with its hours by group. New semester starts it over.</li>
         <li>This week so far: NCAA countable hours, follow-through on picks, exam prep, Sleep, Energy and Water dots, Game fuel, suggestions, and last week to compare.</li>
       </ul>
       <h4>On your phone</h4>
@@ -3084,6 +3087,7 @@ function renderRecap(){
     '<div class="recap-stat"><div class="label">Busy vs free</div><div class="value">'+Math.round(summary.busyMin/60)+'h \u00b7 '+Math.round(summary.freeMin/60)+'h</div>'+
       '<div class="detail">free time counted 5 AM\u201311 PM</div></div>';
 
+  renderSemesterReview();
   renderRecapBreak();
   renderGoals();
   var week = countableWeek();
@@ -3419,9 +3423,12 @@ function finalCountdown(date, minute){
 
 var GAME_FUEL_STEPS = ["meal", "water", "snack", "refill"];
 
+// Game fuel and water are kept for a season (since 2026-12-07), so a later Semester in review can use them.
+var SEASON_KEEP_WEEKS = 26;
+
 function loadGameFuelDone(){
   var saved = loadPickMap(GAME_FUEL_KEY);
-  var oldest = dateOfThisWeek("Mon", 1);
+  var oldest = dateOfThisWeek("Mon", SEASON_KEEP_WEEKS);
   state.gameFuelDone = {};
   Object.keys(saved).forEach(function(key){
     var parts = key.split("|");
@@ -3445,6 +3452,62 @@ function gameFuelWeek(weeksBack){
     var done = GAME_FUEL_STEPS.filter(function(step){ return state.gameFuelDone[date+"|"+step]; }).length;
     return {day:d, date:date, done:done, total:GAME_FUEL_STEPS.length};
   });
+}
+
+/* Semester in review: weeks with any check-in, and gap plans marked done with their hours by group,
+   from the first check-in on. New semester and Start fresh clear done marks, so it starts over then. */
+function checkinDates(){
+  var fromKeys = function(map){ return Object.keys(map).map(function(k){ return k.split("|")[0]; }); };
+  return fromKeys(state.activityDone).concat(fromKeys(state.mealEaten), fromKeys(state.gameFuelDone),
+    Object.keys(state.sleepLog), Object.keys(state.energyLog), Object.keys(state.waterLog)).filter(isDateText);
+}
+
+function mondayOf(dateText){
+  var d = new Date(dateFromText(dateText));
+  d.setDate(d.getDate() - (d.getDay()+6)%7);
+  return dateTextOf(d);
+}
+
+// The idea a done mark ("date|Day|start-end|idea") was for: a starter idea, your own, or an exam study block.
+function doneIdea(doneKey){
+  var parts = doneKey.split("|");
+  var gap = parts[1]+"|"+parts[2], name = parts.slice(3).join("|");
+  if(name.indexOf(EXAM_STUDY_PREFIX)===0){
+    var exam = allExams().find(function(x){ return x.id===name.slice(EXAM_STUDY_PREFIX.length); });
+    var gapMin = /^\d+-\d+$/.test(parts[2]) ? gapMinutesFromKey(gap) : EXAM_STUDY_MIN;
+    return {group:"study", minutes: exam ? studyBlockMinutes(exam, gapMin) : Math.min(EXAM_STUDY_MIN, gapMin)};
+  }
+  var custom = state.customIdeas[gap];
+  if(custom && custom.name===name) return custom;
+  return ACTIVITY_IDEAS.find(function(i){ return i.name===name; }) || null;
+}
+
+function semesterReview(){
+  var dates = checkinDates().sort();
+  if(!dates.length) return null;
+  var weeks = {};
+  dates.forEach(function(date){ weeks[mondayOf(date)] = true; });
+  var result = {since:dates[0], weeks:Object.keys(weeks).length, done:0, minutes:0, groups:{}};
+  IDEA_GROUPS.forEach(function(group){ result.groups[group] = 0; });
+  Object.keys(state.activityDone).forEach(function(key){
+    if(!state.activityDone[key] || !isDateText(key.split("|")[0])) return;
+    result.done++;
+    var idea = doneIdea(key);
+    if(idea && result.groups[idea.group]!==undefined){ result.groups[idea.group] += idea.minutes; result.minutes += idea.minutes; }
+  });
+  return result;
+}
+
+function renderSemesterReview(){
+  var el = document.getElementById("recapSemester");
+  var review = semesterReview();
+  if(!review){ el.innerHTML = ""; return; }
+  el.innerHTML = '<h3 class="recap-heading">Semester so far</h3><div class="recap-stats semester">'+
+    '<div class="recap-stat"><div class="label">Weeks used</div><div class="value">'+review.weeks+'</div>'+
+      '<div class="detail">since '+shortDate(review.since)+'</div></div>'+
+    '<div class="recap-stat"><div class="label">Activities done</div><div class="value">'+review.done+' \u00b7 '+hoursText(review.minutes)+'</div>'+
+      '<div class="detail">'+IDEA_GROUPS.map(function(group){ return groupName(group)+' '+hoursText(review.groups[group]); }).join(' \u00b7 ')+'</div></div>'+
+    '</div>';
 }
 
 function renderGameFuelRecap(){
@@ -4162,7 +4225,7 @@ function waterGoal(events){
 
 function loadWaterLog(){
   var saved = loadPickMap(WATER_LOG_KEY);
-  var oldest = dateOfThisWeek("Mon", 1);
+  var oldest = dateOfThisWeek("Mon", SEASON_KEEP_WEEKS);
   state.waterLog = {};
   Object.keys(saved).forEach(function(date){
     var n = saved[date];
