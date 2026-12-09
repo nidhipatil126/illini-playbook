@@ -1109,7 +1109,7 @@ footer.foot{
         <li>A pick is for <b>Just this week</b> unless you switch it to <b>Every week</b> under the menu.</li>
         <li><b>Change this week</b> on a commitment skips it or moves its time for this week only. <b>+ Add one-time event</b> adds something to just that day.</li>
         <li><b>Share</b> on an open day sends its times (and game-day fuel) as text to a coach, teammate or parent, or copies it where your browser can’t share.</li>
-        <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist with your <b>packing list</b> (it starts with athlete basics; add or remove items, and each trip starts unchecked), the gap before it lists packing first, and the gap after it lists a real meal first.</li>
+        <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist with your <b>packing list</b> (it starts with athlete basics; add or remove items, and each trip starts unchecked; from 6 PM the night before, Next up shows how much is packed and taps through to it), the gap before it lists packing first, and the gap after it lists a real meal first.</li>
         <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and Grow (career) ideas first, and the wake-up is your break wake time (9 AM unless you pick another, 7–10 AM, in the Breaks card) unless something starts earlier. Each break day, Next up shows a <b>Break routine</b>: your wake-up, an hour to move or train and half an hour outside, each in a free gap, to check off. On the last day, Next up says classes start tomorrow.</li>
         <li><b>Next week</b> (switch above the day tiles) shows next week’s days with its busiest day, earliest start, exams, breaks and travel. It’s a look only; pick ideas once the week starts.</li>
         <li>Gaps between 1 and 4 PM list pick-me-ups first for the afternoon energy dip. From 3 days before an exam or deadline (1 day before a weekly one), study ideas come first.</li>
@@ -2312,6 +2312,41 @@ function packingList(dateText){
     '<div class="grocery-add"><input type="text" data-pack-new maxlength="'+MAX_PACKING_ITEM+'" placeholder="Add an item, like Ice pack" aria-label="New packing item">'+
     '<button type="button" class="btn secondary" data-pack-add>Add</button></div>'+
     '<p class="custom-error" role="alert">'+escapeHtml(packingError)+'</p></div>';
+}
+
+/* Packing reminder in Next up: from 6 PM the night before a trip, and on the trip day until it leaves,
+   how much of the packing list is checked, with a tap through to the trip day's list. */
+var PACKING_REMINDER_FROM_MIN = 18*60;
+
+function packingReminder(byDay, day, now, minute){
+  if(!state.packing.items.length) return "";
+  var trip = null;
+  var todayTrip = byDay[day].filter(function(e){ return e.ref.type==="travel" && e.startMin > minute; })
+    .sort(function(a,b){ return a.startMin-b.startMin; })[0];
+  if(todayTrip) trip = {when:"today", day:day, ahead:false, date:dateTextOf(now), event:todayTrip};
+  else if(minute >= PACKING_REMINDER_FROM_MIN){
+    var tomorrow = DAYS[(DAYS.indexOf(day)+1)%7];
+    var tomorrowTrip = eventsOn(tomorrow, byDay, day==="Sun").filter(function(e){ return e.ref.type==="travel"; })[0];
+    var next = new Date(now); next.setDate(next.getDate()+1);
+    if(tomorrowTrip) trip = {when:"tomorrow", day:tomorrow, ahead:day==="Sun", date:dateTextOf(next), event:tomorrowTrip};
+  }
+  if(!trip) return "";
+  var items = state.packing.items;
+  var packed = items.filter(function(item){ return state.packing.checked[trip.date+"|"+item]; }).length;
+  var allPacked = packed===items.length;
+  return '<p class="packing-reminder"><b>Trip '+trip.when+'</b> at '+minToClock(trip.event.startMin)+' \u00b7 '+
+    (allPacked ? 'All packed \u2713' : 'Packed '+packed+' of '+items.length)+
+    ' <button type="button" class="pick-btn" data-pack-day="'+trip.day+'"'+(trip.ahead ? ' data-pack-ahead' : '')+'>'+
+    (allPacked ? 'See list' : 'Pack')+' \u2192</button></p>';
+}
+
+// Opens the trip day (next week's when the trip is next Monday) with its packing list in view.
+function openPackingList(day, ahead){
+  state.selectedDay = day;
+  state.weekAhead = !!ahead;
+  showTab("schedule");
+  var list = document.querySelector("#dayDetail .packing");
+  (list || document.getElementById("dayDetail")).scrollIntoView({behavior:"smooth", block:"start"});
 }
 
 function togglePacked(dateText, item){
@@ -3834,6 +3869,7 @@ function nextUpLines(byDay, now){
   lines.push(finalCountdown(dateTextOf(now), minute));
   lines.push(breakRoutine(byDay, day, dateTextOf(now), minute));
   lines.push(waterLine(events, dateTextOf(now), minute));
+  lines.push(packingReminder(byDay, day, now, minute));
   var mealReminder = unplannedMealLine(day, events, minute);
   if(mealReminder) lines.push(mealReminder);
 
@@ -5988,6 +6024,8 @@ function init(){
     if(eatenBtn) toggleMealEaten(eatenBtn.dataset.eatenGap);
     var planBtn = ev.target.closest("[data-plan-day]");
     if(planBtn) planDay(planBtn.dataset.planDay);
+    var packBtn = ev.target.closest("[data-pack-day]");
+    if(packBtn) openPackingList(packBtn.dataset.packDay, packBtn.hasAttribute("data-pack-ahead"));
     if(ev.target.closest("[data-sleep-open]")){ state.sleepFormOpen = true; renderSchedule(); }
     if(ev.target.closest("[data-sleep-done]")){ state.sleepFormOpen = false; renderSchedule(); }
     var sleepResultBtn = ev.target.closest("[data-sleep-result]");
