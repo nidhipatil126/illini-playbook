@@ -442,6 +442,17 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .final-goals{margin-top:12px;}
 .behind{color:var(--danger);font-weight:700;}
 .finals-after{margin-top:14px;border-top:2px solid var(--line);padding-top:10px;}
+.semester-setup:empty{display:none;}
+.semester-setup{border-color:var(--turf);}
+.semester-setup h3{margin:0 0 6px;font-family:var(--font-display);font-size:20px;}
+.semester-setup ol{list-style:none;margin:0 0 8px;padding:0;}
+.semester-setup li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line);}
+.semester-setup li:first-child{border-top:none;}
+.semester-setup .mark{flex:none;width:22px;height:22px;border-radius:50%;border:2px solid var(--ink-soft);display:flex;align-items:center;justify-content:center;font-weight:700;}
+.semester-setup li.is-done .mark{background:var(--turf);border-color:var(--turf);color:#fff;}
+.semester-setup li.is-done b{text-decoration:line-through;color:var(--ink-soft);}
+.semester-setup small{display:block;font-size:13px;color:var(--ink-soft);}
+.semester-setup .step-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
 .end-classes{margin:8px 0 14px;}
 .end-classes p{margin:0 0 6px;}
 .type-lift{background:#8E2F14;color:#fff;}
@@ -850,6 +861,7 @@ footer.foot{
     <h2 class="section-title">Add a commitment</h2>
     <p class="section-sub">Repeats weekly on the days you pick.</p>
 
+    <div class="start-fresh semester-setup" id="semesterSetup" role="region" aria-label="Set up your new semester" aria-live="polite"></div>
     <div class="start-fresh team-card" id="teamCard" role="region" aria-label="On a team"></div>
     <div class="start-fresh" id="startFresh" role="region" aria-label="Start fresh" aria-live="polite"></div>
     <div class="start-fresh move-plan" id="movePlan" role="region" aria-label="Move your plan" aria-live="polite"></div>
@@ -1115,7 +1127,7 @@ footer.foot{
         <li>Your weekly commitments, and exams and deadlines. Check <b>Repeats every week</b> and pick the days for homework due every week; add a <b>Due by</b> time and it stops being listed first once that time passes.</li>
         <li><b>Starts on</b> and <b>Ends on</b> (optional) keep a commitment off the week until its first day and after its last, so next semester's classes can be added early. The list tags them "Starts …" or "Ended …", and a calendar import fills them in from the file.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
-        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. One tap then ends every class and study hall without an end date on that day; ones you set up for next semester (starting later) keep going. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off). From 2 weeks before your first final, a Finals strip under Next up lists every final still ahead with how many days until each.</li>
+        <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. One tap then ends every class and study hall without an end date on that day; ones you set up for next semester (starting later) keep going. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings, then a checklist at the top of Add walks you through adding your classes and weekly homework. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off). From 2 weeks before your first final, a Finals strip under Next up lists every final still ahead with how many days until each.</li>
         <li><b>Start fresh</b> clears the week. After Start fresh, New semester, a calendar import or pasting a plan, <b>Undo</b> puts everything back for a minute. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
       </ul>
       <h4>Fuel</h4>
@@ -1271,6 +1283,7 @@ var GROCERY_KEY = STORAGE_PREFIX + "illini-playbook-grocery-v1";
 var GAME_FUEL_KEY = STORAGE_PREFIX + "illini-playbook-game-fuel-v1";
 var WATER_LOG_KEY = STORAGE_PREFIX + "illini-playbook-water-log-v1";
 var PACKING_KEY = STORAGE_PREFIX + "illini-playbook-packing-v1";
+var SEMESTER_SETUP_KEY = STORAGE_PREFIX + "illini-playbook-semester-setup-v1";
 if (IS_TEST_COPY) {
   var testBanner = document.createElement("p");
   testBanner.className = "test-copy-banner";
@@ -1900,9 +1913,66 @@ function startNewSemester(){
   saveCommitments(); saveWeekChanges(); saveFinals(); saveExams(); saveGrocery();
   [TURNED_IN_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, WEEK_PICKS_KEY, ACTIVITY_DONE_KEY, MEAL_EATEN_KEY, GAME_FUEL_KEY].forEach(function(key){ savePickMap(key, {}); });
   newSemesterConfirming = false; endClassesNote = "";
-  newSemesterNote = 'Removed '+semesterCountText(semester)+'. Add your new classes under Add a commitment above.';
+  semesterSetupFinished = false; setSemesterSetup(true);
+  newSemesterNote = 'Removed '+semesterCountText(semester)+'. The checklist at the top of Add walks you through the new one.';
   renderFinals(); renderCommitList(); renderExamList(); renderSchedule();
 }
+
+/* Set up your new semester: after New semester, a checklist at the top of Add until classes and
+   weekly homework are both in (each step ticks itself), or until it's hidden. */
+function semesterSetupOn(){
+  try{ return !!localStorage.getItem(SEMESTER_SETUP_KEY); }
+  catch(e){ return false; /* storage unavailable — no checklist */ }
+}
+function setSemesterSetup(on){
+  try{ if(on) localStorage.setItem(SEMESTER_SETUP_KEY, dateTextOf(clockNow())); else localStorage.removeItem(SEMESTER_SETUP_KEY); }
+  catch(e){ /* storage unavailable — the checklist just won't stay */ }
+}
+
+function semesterSetupSteps(){
+  return [
+    {done:state.commitments.some(function(c){ return c.type==="class"; }), title:"Add your classes",
+      how:"Add each one below with Starts on and Ends on, or bring them all in from a calendar file.",
+      actions:'<button type="button" class="btn secondary" data-setup-go="f-title">Add a class</button>'+
+        '<button type="button" class="btn secondary" data-setup-go="calendarImport">Import a calendar</button>'},
+    {done:state.exams.length>0, title:"Add weekly homework",
+      how:"Under Exams & deadlines, tick Repeats every week for homework due on set days.",
+      actions:'<button type="button" class="btn secondary" data-setup-go="exam-name">Add homework</button>'}
+  ];
+}
+
+var semesterSetupFinished = false; // shows "All set" once, right after the last step is done
+
+function renderSemesterSetup(){
+  var el = document.getElementById("semesterSetup");
+  if(!el) return;
+  if(!semesterSetupOn()){
+    el.innerHTML = semesterSetupFinished ? '<p role="status"><b>All set.</b> Your new semester\u2019s classes and homework are in.</p>' : '';
+    return;
+  }
+  var steps = semesterSetupSteps();
+  if(steps.every(function(x){ return x.done; })){
+    setSemesterSetup(false); semesterSetupFinished = true; renderSemesterSetup(); return;
+  }
+  var doneCount = steps.filter(function(x){ return x.done; }).length;
+  el.innerHTML = '<h3>Set up your new semester \u00b7 '+doneCount+' of '+steps.length+' done</h3><ol>'+
+    steps.map(function(x){
+      return '<li class="'+(x.done ? 'is-done' : '')+'"><span class="mark" role="img" aria-label="'+(x.done ? 'Done' : 'Not done yet')+'">'+(x.done ? '\u2713' : '')+'</span>'+
+        '<span><b>'+x.title+'</b>'+(x.done ? '' : '<small>'+escapeHtml(x.how)+'</small>'+
+        '<span class="step-actions">'+x.actions+'</span>')+'</span></li>';
+    }).join("")+'</ol>'+
+    '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-setup-hide>Hide this list</button></div>';
+}
+
+document.getElementById("semesterSetup").addEventListener("click", function(ev){
+  var go = ev.target.closest("[data-setup-go]");
+  if(go){
+    var target = document.getElementById(go.dataset.setupGo);
+    target.scrollIntoView({behavior:"smooth", block:"center"});
+    if(target.tagName==="INPUT") target.focus({preventScroll:true});
+  }
+  if(ev.target.closest("[data-setup-hide]")){ setSemesterSetup(false); renderSemesterSetup(); }
+});
 
 function saveFinal(form){
   var course = form.querySelector("[data-final-course]").value.trim().slice(0, MAX_FINAL_NAME);
@@ -2420,6 +2490,7 @@ function shortDate(dateText){
 }
 
 function renderExamList(){
+  renderSemesterSetup();
   var el = document.getElementById("examList");
   // From this Monday on, so this week's earlier exams still match their day tags.
   var weekStart = dateOfThisWeek("Mon");
@@ -4487,6 +4558,7 @@ function startFresh(){
   state.breaks = []; state.breakFormOpen = false; state.finals = {lastClassDay:null, list:[]}; state.finalFormOpen = false; state.timer = null; state.timerDone = null; saveTimer();
   state.turnedIn = {}; savePickMap(TURNED_IN_KEY, {}); state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
   state.packing.checked = {}; savePacking();
+  setSemesterSetup(false); semesterSetupFinished = false;
   state.expandedGaps = {}; state.selectedDay = null; state.customFormGap = null;
   saveCommitments();
   [PICKS_KEY, ACTIVITY_PICKS_KEY, WEEK_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY, MEAL_EATEN_KEY, WEEK_CHANGES_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, GAME_FUEL_KEY, WATER_LOG_KEY].forEach(function(key){ savePickMap(key, {}); });
@@ -4510,7 +4582,7 @@ var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
   return [STORAGE_KEY, PROFILE_KEY, AVOID_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
-    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY, PACKING_KEY];
+    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY, PACKING_KEY, SEMESTER_SETUP_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
 
@@ -4913,6 +4985,7 @@ function loadSampleWeek(){
 }
 
 function renderCommitList(){
+  renderSemesterSetup();
   // Adding or editing a class can change who the Finals card offers to end.
   var endOffer = document.getElementById("endClassesOffer");
   if(endOffer) endOffer.innerHTML = endClassesOffer();
