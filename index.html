@@ -695,6 +695,8 @@ details.acc .acc-body{padding:14px 16px;}
 .recap-stat .value{font-family:var(--font-display);font-size:30px;line-height:1.1;margin-top:4px;}
 .recap-stat .detail{font-size:12.5px;color:var(--ink-soft);}
 .recap-heading{font-family:var(--font-display);font-size:24px;font-weight:600;margin:0 0 8px;line-height:1.1;}
+.card-head .recap-heading{margin:0;}
+#recapSemester .card-head{margin-bottom:8px;}
 .recap-tips{margin:0 0 24px;padding:0 0 0 20px;}
 .recap-tips li{padding:5px 0;font-size:14.5px;}
 .recap-tips li::marker{color:var(--orange);}
@@ -1124,7 +1126,7 @@ footer.foot{
       </ul>
       <h4>Recap</h4>
       <ul>
-        <li><b>Semester so far</b> (at the top): how many weeks you’ve checked in since your first check-in, and every gap plan you marked done with its hours by group. New semester starts it over.</li>
+        <li><b>Semester so far</b> (at the top): how many weeks you’ve checked in since your first check-in, and every gap plan you marked done with its hours by group. <b>Share</b> sends it as a short summary. New semester starts it over.</li>
         <li>This week so far: NCAA countable hours, follow-through on picks, exam prep, Sleep, Energy and Water dots, Game fuel, suggestions, and last week to compare.</li>
       </ul>
       <h4>On your phone</h4>
@@ -3498,11 +3500,33 @@ function semesterReview(){
   return result;
 }
 
+// Semester so far as plain text, for the Share button.
+var semesterShare = {mode:"", text:""};
+
+function semesterShareText(review){
+  return "My semester with Illini Playbook (since "+shortDate(review.since)+")\n"+
+    countText(review.weeks, "week")+" used\n"+
+    (review.done===1 ? "1 activity" : review.done+" activities")+" done, "+hoursText(review.minutes)+"\n"+
+    IDEA_GROUPS.map(function(group){ return groupName(group)+" "+hoursText(review.groups[group]); }).join(" \u00b7 ");
+}
+
+function shareSemester(){
+  var review = semesterReview();
+  if(!review) return;
+  var text = semesterShareText(review);
+  shareOrCopy("My semester", text, function(mode){ semesterShare = {mode:mode, text:text}; renderSemesterReview(); });
+}
+
 function renderSemesterReview(){
   var el = document.getElementById("recapSemester");
   var review = semesterReview();
   if(!review){ el.innerHTML = ""; return; }
-  el.innerHTML = '<h3 class="recap-heading">Semester so far</h3><div class="recap-stats semester">'+
+  // A note about an earlier share goes once the numbers change.
+  if(semesterShare.mode && semesterShare.text!==semesterShareText(review)) semesterShare = {mode:"", text:""};
+  el.innerHTML = '<div class="card-head"><h3 class="recap-heading">Semester so far</h3>'+
+    '<button type="button" class="btn secondary" data-share-semester aria-label="Share your semester so far">Share</button></div>'+
+    (semesterShare.mode ? shareNoteHtml(semesterShare.mode, semesterShare.text, 'Your semester as text') : '')+
+    '<div class="recap-stats semester">'+
     '<div class="recap-stat"><div class="label">Weeks used</div><div class="value">'+review.weeks+'</div>'+
       '<div class="detail">since '+shortDate(review.since)+'</div></div>'+
     '<div class="recap-stat"><div class="label">Activities done</div><div class="value">'+review.done+' \u00b7 '+hoursText(review.minutes)+'</div>'+
@@ -6019,6 +6043,9 @@ function init(){
   });
   document.getElementById("grocery").addEventListener("keydown", function(ev){
     if(ev.key==="Enter" && ev.target.closest("[data-grocery-new]")){ ev.preventDefault(); addGroceryItem(); }
+  });
+  document.getElementById("recapSemester").addEventListener("click", function(ev){
+    if(ev.target.closest("[data-share-semester]")) shareSemester();
   });
   document.getElementById("recapGoals").addEventListener("click", function(ev){
     if(ev.target.closest("[data-goals-edit]")){ state.goalsFormOpen = true; renderGoals(); }
