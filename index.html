@@ -1107,7 +1107,7 @@ footer.foot{
       <ul>
         <li><b>Tap a day tile</b> to open its plan: commitments, free gaps, and something to do in each gap. Pick an idea from the menu and tap <b>Mark done</b> when it’s done, or choose <b>Something else…</b> to type your own.</li>
         <li>A pick is for <b>Just this week</b> unless you switch it to <b>Every week</b> under the menu.</li>
-        <li><b>Change this week</b> on a commitment skips it or moves its time for this week only. <b>+ Add one-time event</b> adds something to just that day.</li>
+        <li><b>Change this week</b> on a commitment skips it or moves its time for this week only; from 6 PM the night before, Next up reminds you. <b>+ Add one-time event</b> adds something to just that day.</li>
         <li><b>Share</b> on an open day sends its times (and game-day fuel) as text to a coach, teammate or parent, or copies it where your browser can’t share.</li>
         <li><b>Travel:</b> add a one-time event with the Travel type. The day gets a travel checklist with your <b>packing list</b> (it starts with athlete basics; add or remove items, and each trip starts unchecked; from 6 PM the night before, Next up shows how much is packed and taps through to it), the gap before it lists packing first, and the gap after it lists a real meal first.</li>
         <li><b>Breaks</b> (card at the bottom of Schedule): give a name and a first and last day. Classes and study hall pause and training stays. Gaps list rest and Grow (career) ideas first, and the wake-up is your break wake time (9 AM unless you pick another, 7–10 AM, in the Breaks card) unless something starts earlier. Each break day, Next up shows a <b>Break routine</b>: your wake-up, an hour to move or train and half an hour outside, each in a free gap, to check off. On the last day, Next up says classes start tomorrow.</li>
@@ -2338,6 +2338,25 @@ function packingReminder(byDay, day, now, minute){
     (allPacked ? 'All packed \u2713' : 'Packed '+packed+' of '+items.length)+
     ' <button type="button" class="pick-btn" data-pack-day="'+trip.day+'"'+(trip.ahead ? ' data-pack-ahead' : '')+'>'+
     (allPacked ? 'See list' : 'Pack')+' \u2192</button></p>';
+}
+
+/* Week change reminder: from 6 PM the night before, a line for each of tomorrow's commitments
+   that's moved or skipped this week only, so a one-off change isn't missed. */
+function weekChangeReminder(byDay, day, minute){
+  if(minute < PACKING_REMINDER_FROM_MIN) return "";
+  var tomorrow = DAYS[(DAYS.indexOf(day)+1)%7];
+  var nextWeek = day==="Sun", weeksBack = nextWeek ? -1 : 0;
+  var date = dateOfThisWeek(tomorrow, weeksBack);
+  var lines = eventsOn(tomorrow, byDay, nextWeek).filter(function(e){ return e.moved; }).map(function(e){
+    return {start:e.startMin, text:escapeHtml(e.ref.title)+' moved to '+minToClock(e.startMin)+'\u2013'+minToClock(e.endMin)+
+      ' (usually '+minToClock(toMin(e.ref.start))+'\u2013'+minToClock(toMin(e.ref.end))+').'};
+  }).concat(state.commitments.filter(function(c){
+    var change = state.weekChanges[weekChangeKey(tomorrow, c.id, weeksBack)];
+    return c.days.indexOf(tomorrow)>=0 && change && change.skip && activeOn(c, date) && !isPausedOnBreak(c, date);
+  }).map(function(c){
+    return {start:toMin(c.start), text:escapeHtml(c.title)+' ('+minToClock(toMin(c.start))+') is skipped.'};
+  })).sort(function(a,b){ return a.start-b.start; });
+  return lines.map(function(x){ return '<p class="change-reminder"><b>Tomorrow:</b> '+x.text+'</p>'; }).join("");
 }
 
 // Opens the trip day (next week's when the trip is next Monday) with its packing list in view.
@@ -3870,6 +3889,7 @@ function nextUpLines(byDay, now){
   lines.push(breakRoutine(byDay, day, dateTextOf(now), minute));
   lines.push(waterLine(events, dateTextOf(now), minute));
   lines.push(packingReminder(byDay, day, now, minute));
+  lines.push(weekChangeReminder(byDay, day, minute));
   var mealReminder = unplannedMealLine(day, events, minute);
   if(mealReminder) lines.push(mealReminder);
 
