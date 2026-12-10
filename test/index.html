@@ -710,6 +710,15 @@ details.acc .acc-body{padding:14px 16px;}
 .card-head .recap-heading{margin:0;}
 #recapSemester .card-head{margin-bottom:8px;}
 .recap-tips{margin:0 0 24px;padding:0 0 0 20px;}
+.recap-note-card{margin-bottom:24px;}
+.recap-note-card label{display:block;font-size:15px;font-weight:700;text-transform:none;letter-spacing:0;margin:0 0 6px;color:var(--ink);}
+.recap-note-card textarea{display:block;width:100%;min-height:80px;padding:8px;font:inherit;font-size:15px;
+  border:2px solid var(--ink);background:var(--surface);color:var(--ink);box-sizing:border-box;}
+.note-status{font-size:13px;color:var(--ink-soft);margin:4px 0 10px;min-height:1.2em;}
+.past-notes{list-style:none;margin:0;padding:0;}
+.past-notes li{padding:8px 0;border-top:1px solid var(--line);font-size:14.5px;white-space:pre-wrap;}
+.past-notes li b{display:block;font-size:12.5px;letter-spacing:.3px;text-transform:uppercase;color:var(--ink-soft);}
+.past-notes-more summary{cursor:pointer;font-weight:700;font-size:14px;padding:6px 0;}
 .recap-tips li{padding:5px 0;font-size:14.5px;}
 .recap-tips li::marker{color:var(--orange);}
 .recap-tips li.good::marker{color:var(--turf);}
@@ -1081,6 +1090,8 @@ footer.foot{
     <div id="recapGameFuel" class="team-only"></div>
     <h3 class="recap-heading">Suggestions</h3>
     <ul class="recap-tips" id="recapTips"></ul>
+    <h3 class="recap-heading">Weekly note</h3>
+    <div id="recapNote" class="recap-note-card"></div>
     <h3 class="recap-heading">Day by day</h3>
     <div class="grid-scroll"><table class="recap-table" id="recapTable"></table></div>
   </section>
@@ -1140,6 +1151,7 @@ footer.foot{
       </ul>
       <h4>Recap</h4>
       <ul>
+        <li><b>Weekly note</b> (after Suggestions): write what worked this week; it saves as you type, and earlier weeks' notes are listed below it.</li>
         <li><b>Semester so far</b> (at the top): how many weeks you’ve checked in since your first check-in, and every gap plan you marked done with its hours by group. <b>Share</b> sends it as a short summary. New semester starts it over.</li>
         <li>This week so far: NCAA countable hours, follow-through on picks, exam prep, Sleep, Energy and Water dots, Game fuel, suggestions, and last week to compare.</li>
       </ul>
@@ -1287,6 +1299,7 @@ var WATER_LOG_KEY = STORAGE_PREFIX + "illini-playbook-water-log-v1";
 var PACKING_KEY = STORAGE_PREFIX + "illini-playbook-packing-v1";
 var SEMESTER_SETUP_KEY = STORAGE_PREFIX + "illini-playbook-semester-setup-v1";
 var SAMPLE_SEMESTER_KEY = STORAGE_PREFIX + "illini-playbook-sample-semester-v1";
+var WEEK_NOTES_KEY = STORAGE_PREFIX + "illini-playbook-week-notes-v1";
 if (IS_TEST_COPY) {
   var testBanner = document.createElement("p");
   testBanner.className = "test-copy-banner";
@@ -1348,6 +1361,7 @@ var state = {
   goals: {},            // group -> weekly goal in minutes (recover, study, grow, rest); missing means no goal
   goalsFormOpen: false, // whether Recap's weekly goals form is showing
   onTeam: true,         // false in non-athlete mode: no NCAA hours or game fuel in Recap, Move ideas instead of recovery
+  weekNotes: {}, // Monday date -> "What worked this week?" note
   packing: {items:[], checked:{}}, // items: what to pack on every trip; checked: "travel date|item" -> true
   grocery: {own:[], checked:{}}, // own: item names typed in; checked: "monday date|item" -> true
   gameFuelDone: {},     // "date|step" (meal, water, snack, refill, final-<id> for a final's meal, break-move or break-outside) -> true when checked off
@@ -3227,6 +3241,7 @@ function renderRecap(){
   renderExamPrep();
   renderSleepRecap();
   renderGameFuelRecap();
+  renderWeekNote();
   document.getElementById("recapTips").innerHTML = recapSuggestions(summary, last, week).map(function(tip){
     return '<li'+(tip.good?' class="good"':'')+'><span>'+escapeHtml(tip.text)+'</span>'+
       (tip.day ? '<button type="button" class="pick-btn" data-plan-day="'+tip.day+'">Plan '+tip.day+' \u2192</button>' : '')+'</li>';
@@ -3663,6 +3678,55 @@ function renderSemesterReview(){
       '<div class="detail">'+IDEA_GROUPS.map(function(group){ return groupName(group)+' '+hoursText(review.groups[group]); }).join(' \u00b7 ')+'</div></div>'+
     '</div>';
 }
+
+/* Weekly note on Recap: one "What worked this week?" box per week, saved as you type, with earlier
+   weeks listed below (newest first, three shown and the rest under Earlier weeks). */
+var MAX_WEEK_NOTE = 500, PAST_NOTES_SHOWN = 3;
+
+function loadWeekNotes(){
+  var saved = loadPickMap(WEEK_NOTES_KEY);
+  state.weekNotes = {};
+  Object.keys(saved).forEach(function(monday){
+    var text = saved[monday];
+    if(isDateText(monday) && typeof text==="string" && text.trim()) state.weekNotes[monday] = text.slice(0, MAX_WEEK_NOTE);
+  });
+}
+
+// "Nov 30–Dec 6" for the week starting on this Monday.
+function weekRangeText(monday){
+  var start = new Date(dateFromText(monday)), end = new Date(dateFromText(monday));
+  end.setDate(end.getDate()+6);
+  var month = function(d){ return d.toLocaleDateString("en-US", {month:"short"}); };
+  return month(start)+" "+start.getDate()+"\u2013"+(month(end)!==month(start) ? month(end)+" " : "")+end.getDate();
+}
+
+function pastNoteItem(monday){
+  return '<li><b>'+weekRangeText(monday)+'</b>'+escapeHtml(state.weekNotes[monday])+'</li>';
+}
+
+function renderWeekNote(){
+  var monday = dateOfThisWeek("Mon");
+  var past = Object.keys(state.weekNotes).filter(function(m){ return m < monday; }).sort().reverse();
+  document.getElementById("recapNote").innerHTML =
+    '<label for="weekNoteText">What worked this week? <small>('+weekRangeText(monday)+')</small></label>'+
+    '<textarea id="weekNoteText" maxlength="'+MAX_WEEK_NOTE+'" placeholder="Prepping lunch Sunday night saved Tuesday.">'+escapeHtml(state.weekNotes[monday] || "")+'</textarea>'+
+    '<p class="note-status" id="weekNoteStatus" role="status">'+(state.weekNotes[monday] ? 'Saved.' : 'Saves as you type.')+'</p>'+
+    (past.length ? '<ul class="past-notes">'+past.slice(0, PAST_NOTES_SHOWN).map(pastNoteItem).join("")+'</ul>'+
+      (past.length > PAST_NOTES_SHOWN ? '<details class="past-notes-more"><summary>Earlier weeks ('+(past.length-PAST_NOTES_SHOWN)+')</summary>'+
+        '<ul class="past-notes">'+past.slice(PAST_NOTES_SHOWN).map(pastNoteItem).join("")+'</ul></details>' : '') : '');
+}
+
+function saveWeekNote(text){
+  var monday = dateOfThisWeek("Mon");
+  text = text.slice(0, MAX_WEEK_NOTE);
+  if(text.trim()) state.weekNotes[monday] = text; else delete state.weekNotes[monday];
+  savePickMap(WEEK_NOTES_KEY, state.weekNotes);
+  document.getElementById("weekNoteStatus").textContent = text.trim() ? "Saved." : "Saves as you type.";
+}
+
+document.getElementById("recapNote").addEventListener("input", function(ev){
+  if(ev.target.id==="weekNoteText") saveWeekNote(ev.target.value);
+});
 
 function renderGameFuelRecap(){
   var el = document.getElementById("recapGameFuel");
@@ -4622,6 +4686,7 @@ function startFresh(){
   state.breaks = []; state.breakFormOpen = false; state.finals = {lastClassDay:null, list:[]}; state.finalFormOpen = false; state.timer = null; state.timerDone = null; saveTimer();
   state.turnedIn = {}; savePickMap(TURNED_IN_KEY, {}); state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
   state.packing.checked = {}; savePacking();
+  state.weekNotes = {}; savePickMap(WEEK_NOTES_KEY, {});
   setSemesterSetup(false); semesterSetupFinished = false;
   try{ localStorage.removeItem(SAMPLE_SEMESTER_KEY); }catch(e){ /* storage unavailable \u2014 nothing to clear */ }
   state.expandedGaps = {}; state.selectedDay = null; state.customFormGap = null;
@@ -4647,7 +4712,7 @@ var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
   return [STORAGE_KEY, PROFILE_KEY, AVOID_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
-    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY, PACKING_KEY, SEMESTER_SETUP_KEY, SAMPLE_SEMESTER_KEY];
+    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY, PACKING_KEY, SEMESTER_SETUP_KEY, SAMPLE_SEMESTER_KEY, WEEK_NOTES_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
 
@@ -6081,6 +6146,7 @@ function loadSavedPlan(){
   loadGameFuelDone();
   loadWaterLog();
   loadPacking();
+  loadWeekNotes();
 }
 
 function init(){
