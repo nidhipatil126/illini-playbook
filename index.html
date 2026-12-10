@@ -453,6 +453,7 @@ p.section-sub{margin:0 0 18px;color:var(--ink-soft);font-size:14px;font-weight:6
 .semester-setup li.is-done b{text-decoration:line-through;color:var(--ink-soft);}
 .semester-setup small{display:block;font-size:13px;color:var(--ink-soft);}
 .semester-setup .step-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
+.sample-semester-hint{font-size:13px;color:var(--ink-soft);margin:14px 0 0;}
 .end-classes{margin:8px 0 14px;}
 .end-classes p{margin:0 0 6px;}
 .type-lift{background:#8E2F14;color:#fff;}
@@ -1062,6 +1063,7 @@ footer.foot{
   <section class="tab" id="tab-recap">
     <h2 class="section-title">Week recap</h2>
     <p class="section-sub">This week so far: your plans, check-ins and hours, plus how last week went. Semester so far, at the top, adds up everything since your first check-in. Picks come from the day panel on Schedule and from Fuel.</p>
+    <div id="recapSample"></div>
     <div id="recapSemester"></div>
     <div id="recapBreak"></div>
     <h3 class="recap-heading">Weekly goals</h3>
@@ -1128,7 +1130,7 @@ footer.foot{
         <li><b>Starts on</b> and <b>Ends on</b> (optional) keep a commitment off the week until its first day and after its last, so next semester's classes can be added early. The list tags them "Starts …" or "Ended …", and a calendar import fills them in from the file.</li>
         <li><b>Are you on a UIUC team?</b> Choose <b>Not on a team</b> to leave NCAA hours and game fuel out of Recap and get Move ideas (a walk, the gym) in gaps instead of recovery.</li>
         <li><b>Finals</b> (under Exams &amp; deadlines on Add): set your last day of classes and add each final. One tap then ends every class and study hall without an end date on that day; ones you set up for next semester (starting later) keep going. After that day, classes and weekly homework stop; each final blocks 3 hours, and free gaps lead with studying for the next one. After your last final, one tap starts a winter break, and <b>New semester</b> clears classes, study hall, finals, exams, picks and the grocery list while keeping training and settings, then a checklist at the top of Add walks you through adding your classes and weekly homework. On a final’s day, Next up counts down to it with a meal 2–3 hours before (tap to check it off). From 2 weeks before your first final, a Finals strip under Next up lists every final still ahead with how many days until each.</li>
-        <li><b>Start fresh</b> clears the week. After Start fresh, New semester, a calendar import or pasting a plan, <b>Undo</b> puts everything back for a minute. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
+        <li><b>Start fresh</b> clears the week; after it, <b>Load a sample semester</b> fills in 8 weeks of made-up check-ins so Recap shows what it looks like after real use. After Start fresh, New semester, a calendar import or pasting a plan, <b>Undo</b> puts everything back for a minute. <b>Move your plan</b> copies everything to another phone, browser or the home screen app. <b>Import from a calendar file</b> brings in weekly events from an .ics file exported from Apple or Google Calendar, for you to review before adding.</li>
       </ul>
       <h4>Fuel</h4>
       <ul>
@@ -1284,6 +1286,7 @@ var GAME_FUEL_KEY = STORAGE_PREFIX + "illini-playbook-game-fuel-v1";
 var WATER_LOG_KEY = STORAGE_PREFIX + "illini-playbook-water-log-v1";
 var PACKING_KEY = STORAGE_PREFIX + "illini-playbook-packing-v1";
 var SEMESTER_SETUP_KEY = STORAGE_PREFIX + "illini-playbook-semester-setup-v1";
+var SAMPLE_SEMESTER_KEY = STORAGE_PREFIX + "illini-playbook-sample-semester-v1";
 if (IS_TEST_COPY) {
   var testBanner = document.createElement("p");
   testBanner.className = "test-copy-banner";
@@ -3643,6 +3646,8 @@ function shareSemester(){
 }
 
 function renderSemesterReview(){
+  document.getElementById("recapSample").innerHTML = isSampleSemester()
+    ? '<p class="recap-break sample-banner"><b>Sample semester:</b> made-up check-ins to show what Recap looks like. Start fresh (on Add) to clear it.</p>' : '';
   var el = document.getElementById("recapSemester");
   var review = semesterReview();
   if(!review){ el.innerHTML = ""; return; }
@@ -4592,15 +4597,18 @@ function renderStartFresh(){
   var html;
   if(state.commitments.length===0){
     html = '<p>'+note+'No commitments yet. Add your own below, or load the sample week to see how the app works.</p>'+
-      '<div class="start-fresh-actions">'+undoButton("startFresh")+'<button type="button" class="btn secondary" data-load-sample>Load the sample week</button></div>';
+      '<div class="start-fresh-actions">'+undoButton("startFresh")+'<button type="button" class="btn secondary" data-load-sample>Load the sample week</button>'+
+      '<button type="button" class="btn secondary" data-load-sample-semester>Load a sample semester</button></div>'+
+      '<p class="sample-semester-hint">A sample semester adds 8 weeks of made-up check-ins, so Recap shows what it looks like after real use.</p>';
   } else if(startFreshConfirming){
     html = '<p><b>Clear everything?</b> This removes your commitments, picks, Mark done and Mark eaten check-ins, custom ideas and exams. You can undo it for a minute.</p>'+
       '<div class="start-fresh-actions"><button type="button" class="btn danger" data-start-fresh-yes>Yes, start fresh</button>'+
       '<button type="button" class="btn secondary" data-start-fresh-cancel>Cancel</button></div>';
   } else {
     html = '<p>'+note+
-      (isSampleWeek() ? 'This is a sample week. Start fresh to enter your own.' : 'Want a blank week? Start fresh clears everything.')+'</p>'+
-      '<div class="start-fresh-actions"><button type="button" class="btn secondary" data-start-fresh>Start fresh</button></div>';
+      (isSampleSemester() ? 'This is a sample semester with made-up check-ins. Start fresh to enter your own.'
+        : isSampleWeek() ? 'This is a sample week. Start fresh to enter your own.' : 'Want a blank week? Start fresh clears everything.')+'</p>'+
+      '<div class="start-fresh-actions">'+undoButton("startFresh")+'<button type="button" class="btn secondary" data-start-fresh>Start fresh</button></div>';
   }
   el.innerHTML = html;
 }
@@ -4615,6 +4623,7 @@ function startFresh(){
   state.turnedIn = {}; savePickMap(TURNED_IN_KEY, {}); state.grocery = {own:[], checked:{}}; state.gameFuelDone = {}; state.waterLog = {};
   state.packing.checked = {}; savePacking();
   setSemesterSetup(false); semesterSetupFinished = false;
+  try{ localStorage.removeItem(SAMPLE_SEMESTER_KEY); }catch(e){ /* storage unavailable \u2014 nothing to clear */ }
   state.expandedGaps = {}; state.selectedDay = null; state.customFormGap = null;
   saveCommitments();
   [PICKS_KEY, ACTIVITY_PICKS_KEY, WEEK_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY, MEAL_EATEN_KEY, WEEK_CHANGES_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, GAME_FUEL_KEY, WATER_LOG_KEY].forEach(function(key){ savePickMap(key, {}); });
@@ -4638,7 +4647,7 @@ var MAX_PLAN_TEXT = 500000;
 // Saved without the test copy's prefix, so a plan moves between the test and main copies too.
 function planStorageKeys(){
   return [STORAGE_KEY, PROFILE_KEY, AVOID_KEY, PICKS_KEY, ACTIVITY_PICKS_KEY, ACTIVITY_DONE_KEY, CUSTOM_IDEAS_KEY,
-    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY, PACKING_KEY, SEMESTER_SETUP_KEY];
+    SEASON_KEY, TEAM_KEY, GOALS_KEY, TURNED_IN_KEY, MEAL_EATEN_KEY, EXAMS_KEY, WEEK_CHANGES_KEY, ONE_TIME_KEY, WEEK_PICKS_KEY, SLEEP_KEY, SLEEP_LOG_KEY, ENERGY_LOG_KEY, BREAKS_KEY, FINALS_KEY, GROCERY_KEY, GAME_FUEL_KEY, WATER_LOG_KEY, PACKING_KEY, SEMESTER_SETUP_KEY, SAMPLE_SEMESTER_KEY];
 }
 function planKeyName(storageKey){ return storageKey.slice(STORAGE_PREFIX.length); }
 
@@ -5037,6 +5046,71 @@ function loadSampleWeek(){
   state.commitments = sampleWeek();
   saveCommitments();
   startFreshMessage = {text:"Sample week loaded.", count:state.commitments.length};
+  renderCommitList(); renderSchedule();
+}
+
+/* Sample semester: the sample week plus 8 weeks of made-up check-ins (picks marked done, a lunch,
+   sleep, energy, water and game fuel), for showing Recap to a classmate or in a video. A seeded
+   random generator makes the same history every time. Recap labels it, and Start fresh clears it. */
+var SAMPLE_SEMESTER_WEEKS = 8;
+var SAMPLE_LUNCH = "Grilled chicken rice bowl";
+
+function isSampleSemester(){
+  try{ return !!localStorage.getItem(SAMPLE_SEMESTER_KEY); }
+  catch(e){ return false; /* storage unavailable \u2014 no label */ }
+}
+
+// A small linear congruential generator: the same seed always gives the same numbers in [0, 1).
+function seededRandom(seed){
+  var value = seed;
+  return function(){ value = (value * 1664525 + 1013904223) % 4294967296; return value / 4294967296; };
+}
+
+function loadSampleSemester(){
+  rememberForUndo("startFresh", planData());
+  state.commitments = sampleWeek();
+  state.weekChanges = {}; state.weekPicks = {}; state.customIdeas = {};
+  state.activityPicks = {}; state.activityDone = {}; state.mealPicks = {}; state.mealEaten = {};
+  state.sleepLog = {}; state.energyLog = {}; state.waterLog = {}; state.gameFuelDone = {};
+  var random = seededRandom(124);
+  var thisWeek = expandByDay(0);
+  // One repeating pick per gap, from the gap's own ideas, and a lunch in the gap that covers noon.
+  DAYS.forEach(function(d){
+    findGaps(thisWeek[d]).forEach(function(g){
+      var key = gapKey(d, g);
+      var ideas = gapIdeas(key, g, thisWeek[d], dateOfThisWeek(d), 0).ideas.filter(function(i){ return !i.examId; });
+      if(ideas.length) state.activityPicks[key] = ideaValue(ideas[Math.floor(random()*Math.min(3, ideas.length))]);
+      if(g.start <= 12*60 && g.end >= 13*60) state.mealPicks[key] = SAMPLE_LUNCH;
+    });
+  });
+  // Every day from the first sample Monday through yesterday gets check-ins.
+  var today = dateTextOf(clockNow());
+  var weeksBack = SAMPLE_SEMESTER_WEEKS - (DAYS[(clockNow().getDay()+6)%7]==="Mon" ? 0 : 1);
+  for(var w = weeksBack; w >= 0; w--){
+    DAYS.forEach(function(d){
+      var date = dateOfThisWeek(d, w);
+      if(date >= today) return;
+      findGaps(thisWeek[d]).forEach(function(g){
+        var key = gapKey(d, g), idea = state.activityPicks[key], meal = state.mealPicks[key];
+        if(idea && random() < 0.75) state.activityDone[date+"|"+key+"|"+idea] = true;
+        if(meal && random() < 0.7) state.mealEaten[date+"|"+key+"|"+meal] = true;
+      });
+      var sleep = random();
+      state.sleepLog[date] = sleep < 0.7 ? "ontime" : sleep < 0.9 ? "late" : "overslept";
+      var energy = random();
+      state.energyLog[date] = energy < 0.35 ? "fresh" : energy < 0.85 ? "okay" : "wiped";
+      state.waterLog[date] = 5 + Math.floor(random()*5);
+      if(gameDayFuel(thisWeek[d])) GAME_FUEL_STEPS.forEach(function(step){ if(random() < 0.8) state.gameFuelDone[date+"|"+step] = true; });
+    });
+  }
+  saveCommitments(); saveWeekChanges();
+  [[ACTIVITY_PICKS_KEY, state.activityPicks], [ACTIVITY_DONE_KEY, state.activityDone], [PICKS_KEY, state.mealPicks],
+    [MEAL_EATEN_KEY, state.mealEaten], [WEEK_PICKS_KEY, state.weekPicks], [CUSTOM_IDEAS_KEY, state.customIdeas],
+    [SLEEP_LOG_KEY, state.sleepLog], [ENERGY_LOG_KEY, state.energyLog], [WATER_LOG_KEY, state.waterLog],
+    [GAME_FUEL_KEY, state.gameFuelDone]].forEach(function(pair){ savePickMap(pair[0], pair[1]); });
+  try{ localStorage.setItem(SAMPLE_SEMESTER_KEY, today); }
+  catch(e){ /* storage unavailable \u2014 the label won't show */ }
+  startFreshMessage = {text:"Sample semester loaded. Open Recap to see it.", count:state.commitments.length};
   renderCommitList(); renderSchedule();
 }
 
@@ -6229,6 +6303,7 @@ function init(){
     if(ev.target.closest("[data-start-fresh-cancel]")){ startFreshConfirming = false; renderStartFresh(); }
     if(ev.target.closest("[data-start-fresh-yes]")) startFresh();
     if(ev.target.closest("[data-load-sample]")) loadSampleWeek();
+    if(ev.target.closest("[data-load-sample-semester]")) loadSampleSemester();
   });
   showTab("schedule");
   if(!tourSeen()) startTour();
